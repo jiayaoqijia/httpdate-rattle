@@ -1,0 +1,356 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.httpdate.crate.needs use
+    calendar-date-returns-goal, calendar-days_to-returns-clause-days-goal,
+    impl-FromStr-for-HttpDate-from_str-invariant_of-result-goal, parse_http_date-after_epoch-requires-goal,
+    read-asctime-returns-goal, read-date-returns-goal, read-imf_fixdate-returns-goal, read-rfc850-returns-goal,
+    read-rfc850-returns-then-year-ge100-goal, read-trimmed-loop-text-2-preserved-goal, read-trimmed-returns-goal,
+    write-imf_fixdate-returns-goal
+from Rattle.httpdate.specs use
+    Finds, IsAsctime, IsDateOf, ReadsDate, Stands, day_name, days_in_years, four_digits, moment_of, trimmed,
+    without_back
+from Rattle.httpdate.specs.Laws.Calendar use IsOn, clock_is, day_of, leap_years, month_of, on, year_start
+from Rattle.httpdate.specs.Laws.Dates use
+    IsRfc850, Means, Text, after_name, asctime_of, asctime_reads, asctime_writes, found, imf_of, imf_reads,
+    imf_writes, long_day_means, no_year, rfc850_reads, rfc850_writes, short_day_means, short_year_means
+from Rattle.httpdate.specs.Laws.Reading use IsImf, in_24, in_29, in_30_to_33, known_time, no_format
+from Rattle.httpdate.specs.Laws.Spaces use back_done, back_space
+from native.List use drop, drop_of_length-le, length, take, take-append-drop
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = auto
+
+-- ---- The calendar
+
+pub calendar-days_to-returns-clause-days {𝓁} : calendar-days_to-returns-clause-days-goal {𝓁}
+calendar-days_to-returns-clause-days known =
+    let start : days_in_years (known.args.year - 1970) + 477
+        ≡ (known.args.year - 1970) * 365 + leap_years (known.args.year - 1) =
+      year_start known.args.year known.requires.0 in
+      grind_qf (start, known)
+
+pub calendar-date-returns {𝓁} : calendar-date-returns-goal {𝓁}
+calendar-date-returns known =
+    let way : (306 ≤ known.day.result)
+          × (known.if-day-ge306.value-field-0 ≡ 100 * known.century.result + known.year.result + 1)
+          × (known.if-day-ge306.value-field-1 ≡ month_of known.day.result - 12)
+        ⊎ (known.day.result < 306) × (known.if-day-ge306.value-field-0 ≡ 100 * known.century.result + known.year.result)
+          × (known.if-day-ge306.value-field-1 ≡ month_of known.day.result) =
+      grind_qf (known.if-day-ge306.branch, known.year-2.is, known.parts.is) in
+    let it : IsOn known.if-day-ge306.value-field-0 known.if-day-ge306.value-field-1 (day_of known.day.result)
+        known.days.result =
+      on known.days.result known.century.result known.year.result known.day.result known.if-day-ge306.value-field-0
+        known.if-day-ge306.value-field-1 (omega (known.days.is, known.requires))
+        (omega (known.century.is, known.quarters.is))
+        (omega (known.year.is, known.quarters-2.is, known.quarters.is))
+        (omega (known.day.is, known.quarters-2.is, known.quarters.is)) way in
+      grind_qf (it, clock_is known.days.result known.rest.result known.args.time known.days.is known.rest.is, known)
+
+-- ---- Reading
+
+-- A year from 1970 on is one from 0 on.
+year_means : {text : List ℕ} {n : ℕ} → Stands four_digits 0 10000 text n → Means (Text text four_digits) 1970 10000 n
+year_means is = (λ _ small. is.0 omega small, λ other _ small says. is.1 other omega small says)
+
+pub read-imf_fixdate-returns {𝓁} : read-imf_fixdate-returns-goal {𝓁}
+read-imf_fixdate-returns known =
+    let text : List ℕ = known.args.text.now in
+    let w0 : ℕ = known.element-text-12.value in
+    let w1 : ℕ = known.element-text-13.value in
+    let w2 : ℕ = known.element-text-14.value in
+    let d0 : ℕ = known.element-text-15.value in
+    let d1 : ℕ = known.element-text-16.value in
+    let m0 : ℕ = known.element-text-17.value in
+    let m1 : ℕ = known.element-text-18.value in
+    let m2 : ℕ = known.element-text-19.value in
+    let y0 : ℕ = known.element-text-20.value in
+    let y1 : ℕ = known.element-text-21.value in
+    let y2 : ℕ = known.element-text-22.value in
+    let y3 : ℕ = known.element-text-23.value in
+    let h0 : ℕ = known.element-text-24.value in
+    let h1 : ℕ = known.element-text-25.value in
+    let n0 : ℕ = known.element-text-26.value in
+    let n1 : ℕ = known.element-text-27.value in
+    let s0 : ℕ = known.element-text-28.value in
+    let s1 : ℕ = known.element-text-29.value in
+    let end : drop 29 text ≡ [] = drop_of_length-le text {i = 29} (omega (known.if-len-eq29.is)) in
+    let laid : text
+        ≡ imf_of [ w0, w1, w2 ] [ d0, d1 ] [ m0, m1, m2 ] [ y0, y1, y2, y3 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] =
+      cc only (
+        known.element-text-12.starts, known.element-text-13.starts, known.element-text-14.starts,
+        known.element-text.starts, known.element-text-2.starts, known.element-text-15.starts,
+        known.element-text-16.starts, known.element-text-3.starts, known.element-text-17.starts,
+        known.element-text-18.starts, known.element-text-19.starts, known.element-text-4.starts,
+        known.element-text-20.starts, known.element-text-21.starts, known.element-text-22.starts,
+        known.element-text-23.starts, known.element-text-5.starts, known.element-text-24.starts,
+        known.element-text-25.starts, known.element-text-6.starts, known.element-text-26.starts,
+        known.element-text-27.starts, known.element-text-7.starts, known.element-text-28.starts,
+        known.element-text-29.starts, known.element-text-8.starts, known.element-text-9.starts,
+        known.element-text-10.starts, known.element-text-11.starts, known.if-text-eq44.is,
+        known.if-text-eq32.is, known.if-text-eq32-then-text-eq32.is, known.if-text-eq32-then-text-eq32-2.is,
+        known.if-text-eq32-then-text-eq32-3.is, known.if-text-eq58.is, known.if-text-eq58-then-text-eq58.is,
+        known.if-text-eq32-then-text-eq58.is, known.if-text-eq71.is, known.if-text-eq77.is,
+        known.if-text-eq84.is, end
+      ) in
+      subst (λ text. Finds IsImf text known.time.result) (sym laid)
+        (found _ known.weekday.ensures.value known.two_digits.ensures.value known.month.ensures.value
+          (year_means known.four_digits.ensures.value) known.two_digits-2.ensures.value
+          known.two_digits-3.ensures.value known.two_digits-4.ensures.value IsImf _ known.time.result
+          known.time.ensures.value
+          (λ at _ holds.
+            imf_writes [ w0, w1, w2 ] [ d0, d1 ] [ m0, m1, m2 ] [ y0, y1, y2, y3 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] at
+              holds)
+          (imf_reads w0 w1 w2 d0 d1 m0 m1 m2 y0 y1 y2 y3 h0 h1 n0 n1 s0 s1))
+
+pub read-asctime-returns {𝓁} : read-asctime-returns-goal {𝓁}
+read-asctime-returns known =
+    let text : List ℕ = known.args.text.now in
+    let w0 : ℕ = known.element-text-7.value in
+    let w1 : ℕ = known.element-text-8.value in
+    let w2 : ℕ = known.element-text-9.value in
+    let m0 : ℕ = known.element-text-10.value in
+    let m1 : ℕ = known.element-text-11.value in
+    let m2 : ℕ = known.element-text-12.value in
+    let d0 : ℕ = known.element-text-13.value in
+    let d1 : ℕ = known.element-text-14.value in
+    let h0 : ℕ = known.element-text-15.value in
+    let h1 : ℕ = known.element-text-16.value in
+    let n0 : ℕ = known.element-text-17.value in
+    let n1 : ℕ = known.element-text-18.value in
+    let s0 : ℕ = known.element-text-19.value in
+    let s1 : ℕ = known.element-text-20.value in
+    let y0 : ℕ = known.element-text-21.value in
+    let y1 : ℕ = known.element-text-22.value in
+    let y2 : ℕ = known.element-text-23.value in
+    let y3 : ℕ = known.element-text-24.value in
+    let end : drop 24 text ≡ [] = drop_of_length-le text {i = 24} (omega (known.if-len-eq24.is)) in
+    let laid : text
+        ≡ asctime_of [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] [ y0, y1, y2, y3 ] =
+      cc only (
+        known.element-text-7.starts, known.element-text-8.starts, known.element-text-9.starts,
+        known.element-text.starts, known.element-text-10.starts, known.element-text-11.starts,
+        known.element-text-12.starts, known.element-text-2.starts, known.element-text-13.starts,
+        known.element-text-14.starts, known.element-text-3.starts, known.element-text-15.starts,
+        known.element-text-16.starts, known.element-text-4.starts, known.element-text-17.starts,
+        known.element-text-18.starts, known.element-text-5.starts, known.element-text-19.starts,
+        known.element-text-20.starts, known.element-text-6.starts, known.element-text-21.starts,
+        known.element-text-22.starts, known.element-text-23.starts, known.element-text-24.starts,
+        known.if-text-eq32.is, known.if-text-eq32-then-text-eq32.is, known.if-text-eq32-then-text-eq32-2.is,
+        known.if-text-eq58.is, known.if-text-eq58-then-text-eq58.is, known.if-text-eq32-then-text-eq58.is, end
+      ) in
+    let first : (d0 ≡ 32) × (known.if-d0-eq32.value ≡ 48) ⊎ (¬ (d0 ≡ 32)) × (known.if-d0-eq32.value ≡ d0) =
+      elim known.if-d0-eq32.branch [
+        | inl way ↦ inl (way.if-d0-eq32.is, way.value-is)
+        | inr way ↦ inr (way.if-d0-eq32.is, way.value-is)
+      ] in
+      subst (λ text. Finds IsAsctime text known.time.result) (sym laid)
+        (found _ known.weekday.ensures.value
+          (short_day_means d0 known.if-d0-eq32.value d1 known.two_digits.result first known.two_digits.ensures.value)
+          known.month.ensures.value (year_means known.four_digits.ensures.value) known.two_digits-2.ensures.value
+          known.two_digits-3.ensures.value known.two_digits-4.ensures.value IsAsctime _ known.time.result
+          known.time.ensures.value
+          (λ at _ holds.
+            asctime_writes [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ]
+              [ y0, y1, y2, y3 ] at holds)
+          (asctime_reads w0 w1 w2 m0 m1 m2 d0 d1 h0 h1 n0 n1 s0 s1 y0 y1 y2 y3))
+
+pub read-rfc850-returns-then-year-ge100 {𝓁} : read-rfc850-returns-then-year-ge100-goal {𝓁}
+read-rfc850-returns-then-year-ge100 known =
+    let name : List ℕ = known.split_at-name.result.0.now in
+    let rest : List ℕ = known.split_at-name.result.1.now in
+    let d0 : ℕ = known.element-rest-12.value in
+    let d1 : ℕ = known.element-rest-13.value in
+    let m0 : ℕ = known.element-rest-14.value in
+    let m1 : ℕ = known.element-rest-15.value in
+    let m2 : ℕ = known.element-rest-16.value in
+    let y0 : ℕ = known.element-rest-17.value in
+    let y1 : ℕ = known.element-rest-18.value in
+    let h0 : ℕ = known.element-rest-19.value in
+    let h1 : ℕ = known.element-rest-20.value in
+    let n0 : ℕ = known.element-rest-21.value in
+    let n1 : ℕ = known.element-rest-22.value in
+    let s0 : ℕ = known.element-rest-23.value in
+    let s1 : ℕ = known.element-rest-24.value in
+    let end : drop 24 rest ≡ [] = drop_of_length-le rest {i = 24} (omega (known.if-len-eq24.is)) in
+    let laid : rest ≡ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+      cc only (
+        known.element-rest.starts, known.element-rest-2.starts, known.element-rest-12.starts,
+        known.element-rest-13.starts, known.element-rest-3.starts, known.element-rest-14.starts,
+        known.element-rest-15.starts, known.element-rest-16.starts, known.element-rest-4.starts,
+        known.element-rest-17.starts, known.element-rest-18.starts, known.element-rest-5.starts,
+        known.element-rest-19.starts, known.element-rest-20.starts, known.element-rest-6.starts,
+        known.element-rest-21.starts, known.element-rest-22.starts, known.element-rest-7.starts,
+        known.element-rest-23.starts, known.element-rest-24.starts, known.element-rest-8.starts,
+        known.element-rest-9.starts, known.element-rest-10.starts, known.element-rest-11.starts,
+        known.if-rest-eq44.is, known.if-rest-eq32.is, known.if-rest-eq45.is,
+        known.if-rest-eq45-then-rest-eq45.is, known.if-rest-eq32-then-rest-eq45.is, known.if-rest-eq58.is,
+        known.if-rest-eq58-then-rest-eq58.is, known.if-rest-eq32-then-rest-eq58.is, known.if-rest-eq71.is,
+        known.if-rest-eq77.is, known.if-rest-eq84.is, end
+      ) in
+    let whole : known.args.text.now ≡ name ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+      sym (take-append-drop (known.len.result - 24) known.args.text.now)
+      ∙ (λ j. sym known.split_at-name.ensures.front j ++ sym known.split_at-name.ensures.rest j)
+      ∙ ap (λ rest. name ++ rest) laid in
+      subst (λ text. Finds IsRfc850 text none) (sym whole)
+        (λ at real is.
+          no_year y0 y1 known.two_digits-year.result known.if-year-ge100.is known.two_digits-year.ensures.value at.year
+            (rfc850_reads name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 at real is).says_year)
+
+same_items : (a b : List ℕ) → list_eq (λ x y. is_eq (nat_cmp x y)) a b ≡ true → a ≡ b
+same_items [] [] _ = refl
+same_items [] (_ ∷ _) is = absurd (grind_qf only is)
+same_items (_ ∷ _) [] is = absurd (grind_qf only is)
+same_items (c ∷ a) (d ∷ b) is =
+    let both : (is_eq (nat_cmp c d) ≡ true) × (list_eq (λ x y. is_eq (nat_cmp x y)) a b ≡ true) = grind_qf only is in
+    let here : c ≡ d = grind_qf only (both.0) in
+      λ j. here j ∷ same_items a b both.1 j
+
+pub read-rfc850-returns {𝓁} : read-rfc850-returns-goal {𝓁}
+read-rfc850-returns known =
+    let name : List ℕ = known.split_at-name.result.0.now in
+    let rest : List ℕ = known.split_at-name.result.1.now in
+    let d0 : ℕ = known.element-rest-12.value in
+    let d1 : ℕ = known.element-rest-13.value in
+    let m0 : ℕ = known.element-rest-14.value in
+    let m1 : ℕ = known.element-rest-15.value in
+    let m2 : ℕ = known.element-rest-16.value in
+    let y0 : ℕ = known.element-rest-17.value in
+    let y1 : ℕ = known.element-rest-18.value in
+    let h0 : ℕ = known.element-rest-19.value in
+    let h1 : ℕ = known.element-rest-20.value in
+    let n0 : ℕ = known.element-rest-21.value in
+    let n1 : ℕ = known.element-rest-22.value in
+    let s0 : ℕ = known.element-rest-23.value in
+    let s1 : ℕ = known.element-rest-24.value in
+    let end : drop 24 rest ≡ [] = drop_of_length-le rest {i = 24} (omega (known.if-len-eq24.is)) in
+    let laid : rest ≡ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+      cc only (
+        known.element-rest.starts, known.element-rest-2.starts, known.element-rest-12.starts,
+        known.element-rest-13.starts, known.element-rest-3.starts, known.element-rest-14.starts,
+        known.element-rest-15.starts, known.element-rest-16.starts, known.element-rest-4.starts,
+        known.element-rest-17.starts, known.element-rest-18.starts, known.element-rest-5.starts,
+        known.element-rest-19.starts, known.element-rest-20.starts, known.element-rest-6.starts,
+        known.element-rest-21.starts, known.element-rest-22.starts, known.element-rest-7.starts,
+        known.element-rest-23.starts, known.element-rest-24.starts, known.element-rest-8.starts,
+        known.element-rest-9.starts, known.element-rest-10.starts, known.element-rest-11.starts,
+        known.if-rest-eq44.is, known.if-rest-eq32.is, known.if-rest-eq45.is,
+        known.if-rest-eq45-then-rest-eq45.is, known.if-rest-eq32-then-rest-eq45.is, known.if-rest-eq58.is,
+        known.if-rest-eq58-then-rest-eq58.is, known.if-rest-eq32-then-rest-eq58.is, known.if-rest-eq71.is,
+        known.if-rest-eq77.is, known.if-rest-eq84.is, end
+      ) in
+    let whole : known.args.text.now ≡ name ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+      sym (take-append-drop (known.len.result - 24) known.args.text.now)
+      ∙ (λ j. sym known.split_at-name.ensures.front j ++ sym known.split_at-name.ensures.rest j)
+      ∙ ap (λ rest. name ++ rest) laid in
+    let year : (known.two_digits-year.result < 70) × (known.if-year-lt70.value ≡ 2000 + known.two_digits-year.result)
+        ⊎ (70 ≤ known.two_digits-year.result) × (known.if-year-lt70.value ≡ 1900 + known.two_digits-year.result) =
+      elim known.if-year-lt70.branch [
+        | inl way ↦ inl (way.if-year-lt70.is, way.value-is)
+        | inr way ↦ inr (way.if-year-lt70.is, way.value-is)
+      ] in
+    let w0 : ℕ = known.element-name.value in
+    let w1 : ℕ = known.element-name-2.value in
+    let w2 : ℕ = known.element-name-3.value in
+    let same : name ≡ day_name known.weekday-weekday.result =
+      same_items name known.long_weekday.result.now (sym known.eq.ensures.value ∙ known.if-not-eq.is)
+      ∙ known.long_weekday.ensures.value in
+    let front : take 3 name ≡ [ w0, w1, w2 ] = grind_qf in
+      subst (λ text. Finds IsRfc850 text known.time.result) (sym whole)
+        (found _
+          (long_day_means w0 w1 w2 name known.weekday-weekday.result front same known.if-weekday-ge7.is
+            known.weekday-weekday.ensures.value)
+          known.two_digits.ensures.value known.month.ensures.value
+          (short_year_means y0 y1 known.two_digits-year.result known.if-year-lt70.value known.if-year-ge100.is year
+            known.two_digits-year.ensures.value)
+          known.two_digits-2.ensures.value known.two_digits-3.ensures.value known.two_digits-4.ensures.value IsRfc850 _
+          known.time.result known.time.ensures.value
+          (λ at _ holds. rfc850_writes name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 at holds)
+          (rfc850_reads name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1))
+
+pub read-trimmed-loop-text-2-preserved {𝓁} : read-trimmed-loop-text-2-preserved-goal {𝓁}
+read-trimmed-loop-text-2-preserved known =
+    let rest : List ℕ = known.middle-rest-then-len-ge1.result.now in
+    let last : ℕ = known.element-text.value in
+    let whole : known.loop-text-2.text.now ≡ rest ++ [ last ] =
+      known.middle-rest-then-len-ge1.ensures.rest ∙ ap (λ it. rest ++ it) known.element-text.starts in
+      sym (back_space rest last (sym known.is_space-then-len-ge1.ensures.value ∙ known.if-not-is_space-then-len-ge1.is))
+      ∙ ap without_back (sym whole) ∙ known.loop-text-2.invariant
+
+pub read-trimmed-returns {𝓁} : read-trimmed-returns-goal {𝓁}
+read-trimmed-returns known =
+    let text : List ℕ = known.loop-text-2.text.now in
+    let done : without_back text ≡ text =
+      elim known.after-loop-text-2.branch [
+        | inl way ↦
+          let rest : List ℕ = way.middle-rest-then-len-ge1.result.now in
+          let last : ℕ = way.element-text.value in
+          let whole : text ≡ rest ++ [ last ] =
+            way.middle-rest-then-len-ge1.ensures.rest ∙ ap (λ it. rest ++ it) way.element-text.starts in
+            ap without_back whole
+            ∙ back_done rest last
+              (sym way.is_space-then-len-ge1.ensures.value ∙ way.if-not-is_space-then-len-ge1.is)
+            ∙ sym whole
+        | inr way ↦ nothing text way.if-len-ge1-2.is
+      ] in
+      sym done ∙ known.loop-text-2.invariant
+  where
+    nothing : (text : List ℕ) → length text < 1 → without_back text ≡ text
+    nothing [] _ = refl
+    nothing (_ ∷ _) small = absurd omega
+
+pub read-date-returns {𝓁} : read-date-returns-goal {𝓁}
+read-date-returns known =
+    let text : List ℕ = known.args.text.now in
+    let same : known.trimmed-date.result.now ≡ trimmed text = known.trimmed-date.ensures.value in
+    let size : known.len.result ≡ length (trimmed text) = known.len.ensures.value ∙ ap length same in
+    elim known.after-match-len.branch [
+      | inl way ↦
+        subst (ReadsDate text) (sym way.value-is)
+          (in_29 text way.imf_fixdate.result (sym size ∙ way.in_29.is)
+            (subst (λ date. Finds IsImf date way.imf_fixdate.result) same way.imf_fixdate.ensures.value))
+      | inr (inl way) ↦
+        subst (ReadsDate text) (sym way.value-is)
+          (in_24 text way.asctime.result (sym size ∙ way.in_24.is)
+            (subst (λ date. Finds IsAsctime date way.asctime.result) same way.asctime.ensures.value))
+      | inr (inr (inl way)) ↦
+        subst (ReadsDate text) (sym way.value-is)
+          (in_30_to_33 text way.rfc850.result (subst (λ n. 30 ≤ n) size way.if-len-ge30.is)
+            (subst (λ n. n ≤ 33) size way.if-len-le33.is)
+            (subst (λ date. Finds IsRfc850 date way.rfc850.result) same way.rfc850.ensures.value))
+      | inr (inr (inr way)) ↦
+        subst (ReadsDate text) (sym way.value-is)
+          (no_format text (grind_qf (size, way)) (grind_qf (size, way)) (grind_qf (size, way)))
+    ]
+
+pub parse_http_date-after_epoch-requires {𝓁} : parse_http_date-after_epoch-requires-goal {𝓁}
+parse_http_date-after_epoch-requires known =
+    known_time known.as_bytes.result.now known.in-Some.field-0
+      (subst (ReadsDate known.as_bytes.result.now) known.in-Some.is known.date.ensures.value)
+
+pub impl-FromStr-for-HttpDate-from_str-invariant_of-result {𝓁} :
+    impl-FromStr-for-HttpDate-from_str-invariant_of-result-goal {𝓁}
+impl-FromStr-for-HttpDate-from_str-invariant_of-result known = record {
+  is_known =
+    known_time known.as_bytes.result.now known.in-Some.field-0
+      (subst (ReadsDate known.as_bytes.result.now) known.in-Some.is known.date.ensures.value);
+}
+
+-- ---- Writing
+
+pub write-imf_fixdate-returns {𝓁} : write-imf_fixdate-returns-goal {𝓁}
+write-imf_fixdate-returns known =
+    let is : IsDateOf known.date-date.result known.args.time = known.date-date.ensures.value in
+      (moment_of known.date-date.result, is.0, is.1, grind_qf)

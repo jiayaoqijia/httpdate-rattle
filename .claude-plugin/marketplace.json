@@ -1,0 +1,15 @@
+{
+  "name": "httpdate-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use httpdate-rattle, the dates of HTTP header fields for Rattle: all three formats of RFC 9110, only real dates, and what is written reads back, proved.",
+  "plugins": [
+    {
+      "name": "httpdate-rattle",
+      "source": "./",
+      "description": "Use httpdate-rattle, the dates of HTTP header fields for Rattle: all three formats of RFC 9110, only real dates, and what is written reads back, proved."
+    }
+  ]
+}

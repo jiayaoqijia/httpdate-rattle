@@ -1,0 +1,81 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The names of the weekdays and the months.
+
+ghost { from Rattle.core.specs.Numbers.Bits use of_little_endian };
+
+/// The first three letters of each weekday, from Monday on.
+const WEEKDAYS: [[u8; 3]; 7] = [*b"Mon", *b"Tue", *b"Wed", *b"Thu", *b"Fri", *b"Sat", *b"Sun"];
+
+const MONTHS: [[u8; 3]; 12] = [
+    *b"Jan", *b"Feb", *b"Mar", *b"Apr", *b"May", *b"Jun", *b"Jul", *b"Aug", *b"Sep", *b"Oct", *b"Nov", *b"Dec",
+];
+
+/// The weekdays in the order of their `place_of_weekday`. No name stands at 5.
+const WEEKDAY_AT: [u8; 8] = [4, 0, 6, 5, 3, 7, 2, 1];
+
+/// The months in the order of their `place_of_month`.
+const MONTH_AT: [u8; 16] = [7, 11, 13, 10, 5, 12, 3, 4, 13, 9, 13, 13, 1, 6, 2, 8];
+
+/// The weekday with that name, where 0 is a Monday, or else something from 7 on.
+#[inline(always)]
+pub(crate) fn weekday(name: [u8; 3]) -> u32
+    ensures { specs.Stands (λ n. take 3 (specs.day_name n)) 0 7 name result }
+{
+    // The seven names give seven places.
+    let place = number(name).wrapping_mul(2_522) >> 29;
+    let weekday = WEEKDAY_AT[place as usize];
+    if weekday < 7 && WEEKDAYS[weekday as usize] == name { weekday as u32 } else { 7 }
+}
+
+/// The month with that name, from 1 on, or 0 if there is none.
+#[inline(always)]
+pub(crate) fn month(name: [u8; 3]) -> u32
+    ensures { specs.Stands specs.month_name 1 13 name result }
+{
+    let place = number(name).wrapping_mul(26_596) >> 28;
+    let month = MONTH_AT[place as usize];
+    if month <= 12 && MONTHS[month as usize - 1] == name { month as u32 } else { 0 }
+}
+
+#[inline(always)]
+fn number(name: [u8; 3]) -> u32
+    ensures { result ≡ of_little_endian name }
+{
+    let [a, b, c] = name;
+    u32::from_le_bytes([a, b, c, 0])
+}
+
+/// The first three letters of a weekday.
+#[inline(always)]
+pub(crate) fn short_weekday(weekday: u32) -> [u8; 3]
+    requires { weekday < 7 }
+    ensures { result ≡ take 3 (specs.day_name weekday) }
+{
+    WEEKDAYS[weekday as usize]
+}
+
+#[inline(always)]
+pub(crate) fn short_month(month: u32) -> [u8; 3]
+    requires { 1 ≤ month × month ≤ 12 }
+    ensures { result ≡ specs.month_name month }
+{
+    MONTHS[month as usize - 1]
+}
+
+#[inline(always)]
+pub(crate) fn long_weekday(weekday: u32) -> &'static [u8]
+    requires { weekday < 7 }
+    ensures { result.now ≡ specs.day_name weekday }
+{
+    match weekday {
+        0 => b"Monday",
+        1 => b"Tuesday",
+        2 => b"Wednesday",
+        3 => b"Thursday",
+        4 => b"Friday",
+        5 => b"Saturday",
+        _ => b"Sunday",
+    }
+}

@@ -1,0 +1,61 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a server does with the header field `If-Modified-Since`, and a proof of what that gives.
+
+#![targets("x86_64-linux")]
+
+use httpdate::{HttpDate, fmt_http_date, parse_http_date};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Whether a server may answer `304 Not Modified` (RFC 9110, section 13.1.3), for a file of this date: the field has
+/// a date, and the file isn't newer.
+#[total]
+fn is_unchanged(last_modified: HttpDate, since: &str) -> bool
+    ensures {
+      (result ≡ true) ↔ ((time : ℕ) × specs.IsHttpDate since.now time × (last_modified ≤ time))
+    }
+{
+    match since.parse::<HttpDate>() {
+        Ok(since) => last_modified <= since,
+        Err(_) => false,
+    }
+}
+
+/// What the server says if the client sends back the `Last-Modified` that it got. The proof is that this is always
+/// `true`, though the text has no parts of a second and the time of a file does.
+fn is_unchanged_after(last_modified: SystemTime) -> bool
+    ensures { result ≡ true }
+    total_if { ¬ (specs.IsOutside last_modified) }
+    panics_only_if { specs.IsOutside last_modified }
+{
+    let field = fmt_http_date(last_modified);
+    is_unchanged(HttpDate::from(last_modified), &field)
+}
+
+#[unconfined]
+fn main() {
+    // The example of RFC 9110, in its three formats
+    let time = UNIX_EPOCH + Duration::from_secs(784_111_777);
+    for text in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"] {
+        match parse_http_date(text) {
+            Ok(read) => assert!(read == time),
+            Err(error) => panic!("{}", error),
+        }
+        println!("{:30} = {}", text, fmt_http_date(time));
+    }
+
+    // It was a Sunday, and 30 February is no day.
+    for text in ["Mon, 06 Nov 1994 08:49:37 GMT", "Wed, 30 Feb 2000 00:00:00 GMT"] {
+        match parse_http_date(text) {
+            Ok(_) => panic!("read {}", text),
+            Err(error) => println!("{:30}: {}", text, error),
+        }
+    }
+
+    let file = HttpDate::from(time);
+    assert!(is_unchanged(file, "Sun, 06 Nov 1994 08:49:37 GMT"));
+    assert!(!is_unchanged(file, "Sun, 06 Nov 1994 08:49:36 GMT"));
+    assert!(!is_unchanged(file, "yesterday"));
+    assert!(is_unchanged_after(SystemTime::now()));
+}

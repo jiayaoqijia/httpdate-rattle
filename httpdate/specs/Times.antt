@@ -1,0 +1,38 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a `SystemTime` is here. Rattle's library gives its nanoseconds since the earliest time that one can hold.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.httpdate.specs.Texts use IsHttpDate
+from Rattle.std.specs.System.Io.Errors use kind_number
+from Rattle.std.specs.System.Time use system
+from Rattle.std.types use io-error_kind-ErrorKind as ErrorKind, time-system-SystemTime as SystemTime
+from RattleGenerated.Prelude use Err, Ok, Result
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- The start of 1970, which is `UNIX_EPOCH`
+abbrev pub epoch : ℕ
+epoch = 2 ^ 63 * 10 ^ 9
+
+-- The start of the year 10000, in seconds since 1970
+abbrev pub end : ℕ
+end = 253402300800
+
+-- The whole seconds since the start of 1970
+abbrev pub unix : SystemTime → ℕ
+unix time = (system time - epoch) / 10 ^ 9
+
+abbrev pub IsOutside : SystemTime → Type 0
+IsOutside time = (system time < epoch) ⊎ (end ≤ unix time)
+
+abbrev pub ReadsTime : {Error : Type 0} → List ℕ → Result SystemTime Error → Type 0
+ReadsTime text (Ok it) = (time : ℕ) × IsHttpDate text time × (system it ≡ epoch + time * 10 ^ 9)
+ReadsTime text (Err _) = (time : ℕ) → ¬ (IsHttpDate text time)
+
+-- What an `io::Error` of the kind `Other` is to a contract. Rattle's contracts tell only `NotFound` and `Interrupted`
+-- from the other kinds, so this is the same for each other kind.
+abbrev pub other_error : ℕ
+other_error = kind_number ErrorKind.Other

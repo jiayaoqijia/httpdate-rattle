@@ -1,0 +1,51 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use is_unchanged-returns-goal, is_unchanged_after-returns-goal
+from Rattle.httpdate.specs use IsHttpDate, Reads, unix
+from Rattle.httpdate.specs.Laws use one_time, reads_back
+from native.Bool use leb
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+abbrev Says : List ℕ → (last_modified : ℕ) → Bool → Type 0
+Says text last result = (result ≡ true) ↔ ((time : ℕ) × IsHttpDate text time × (last ≤ time))
+
+pub is_unchanged-returns {𝓁} : is_unchanged-returns-goal {𝓁}
+is_unchanged-returns known =
+    let text : List ℕ = known.args.since.now in
+    let last : ℕ = known.args.last_modified in
+    elim known.match-parse.branch [
+      | inl way ↦
+        subst (Says text last) (sym (way.value-is ∙ grind_qf))
+          (a_date text last way.in-Ok.field-0 (subst (Reads text) way.in-Ok.is known.parse.ensures.value))
+      | inr way ↦
+        subst (Says text last) (sym way.value-is)
+          (no_date text last (subst (Reads text) way.in-Err.is known.parse.ensures.value))
+    ]
+  where
+    -- A text has only one time, so this one decides.
+    a_date : (text : List ℕ) (last time : ℕ) → IsHttpDate text time → Says text last (leb last time)
+    a_date text last time is =
+        (λ before. (time, is, grind_qf only before),
+          λ other. let same : other.0 ≡ time = one_time text other.0 time other.1 is in grind_qf only (same, other.2))
+    no_date : (text : List ℕ) (last : ℕ) → ((time : ℕ) → ¬ (IsHttpDate text time)) → Says text last false
+    no_date text last none = (λ is. absurd (grind_qf only is), λ other. absurd (none other.0 other.1))
+
+pub is_unchanged_after-returns {𝓁} : is_unchanged_after-returns-goal {𝓁}
+is_unchanged_after-returns known =
+    let time : ℕ = unix known.args.last_modified in
+    let same : known.deref.result.now ≡ known.fmt_http_date-field.result = known.deref.ensures.value in
+      known.is_unchanged.ensures.value.1
+        (time, subst (λ text. IsHttpDate text time) (sym same)
+          (reads_back known.fmt_http_date-field.result time known.fmt_http_date-field.ensures.value),
+          grind_qf only (known.from.ensures.value))

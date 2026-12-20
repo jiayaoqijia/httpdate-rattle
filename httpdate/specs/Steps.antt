@@ -1,0 +1,76 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the private functions promise. No public contract names any of this.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, seconds, weekday
+from Rattle.httpdate.specs.Texts use IsHttpDate, asctime, two_digits
+from Rattle.httpdate.types use calendar-Date as Date
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Numbers
+
+abbrev pub moment_of : Date → Moment
+moment_of it = record {
+  year = it.year;
+  month = it.month;
+  day = it.day;
+  hour = it.hour;
+  minute = it.minute;
+  second = it.second;
+}
+
+abbrev pub IsDateOf : Date → (time : ℕ) → Type 0
+IsDateOf it time =
+    IsReal (moment_of it) × (seconds (moment_of it) ≡ time) × (it.weekday ≡ weekday (moment_of it))
+
+abbrev pub HasTime : Date → Option ℕ → Type 0
+HasTime it (some time) = IsDateOf it time
+HasTime it none = IsReal (moment_of it) → ¬ (it.weekday ≡ weekday (moment_of it))
+
+-- ---- Texts
+
+-- The text is that of this number, if the number is one from `first` on and below `end`. If it isn't, then the text
+-- is that of no such number.
+abbrev pub Stands : (text_of : ℕ → List ℕ) (first end : ℕ) (text : List ℕ) → ℕ → Type 0
+Stands text_of first end text n =
+    (first ≤ n → n < end → text_of n ≡ text)
+    × ((other : ℕ) → first ≤ other → other < end → text_of other ≡ text → n ≡ other)
+
+-- The text is a date in one format.
+abbrev pub Finds : (IsText : List ℕ → Moment → Type 0) → List ℕ → Option ℕ → Type 0
+Finds IsText text (some time) = (at : Moment) × IsReal at × (seconds at ≡ time) × IsText text at
+Finds IsText text none = (at : Moment) → IsReal at → ¬ (IsText text at)
+
+abbrev pub ReadsDate : List ℕ → Option ℕ → Type 0
+ReadsDate text (some time) = IsHttpDate text time
+ReadsDate text none = (time : ℕ) → ¬ (IsHttpDate text time)
+
+abbrev pub IsAsctime : List ℕ → Moment → Type 0
+IsAsctime text at =
+    (text ≡ asctime (two_digits at.day) at) ⊎ ((text ≡ asctime [ 32, 48 + at.day ] at) × at.day < 10)
+
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32 || (leb 9 c && leb c 13)
+
+-- Without the white space in front, and then without that at the back
+abbrev pub without_front : List ℕ → List ℕ
+without_front [] = []
+without_front (c ∷ rest) = cond (is_space c) (without_front rest) (c ∷ rest)
+
+abbrev pub put_back : ℕ → List ℕ → List ℕ
+put_back c [] = cond (is_space c) [] [ c ]
+put_back c (d ∷ rest) = c ∷ d ∷ rest
+
+abbrev pub without_back : List ℕ → List ℕ
+without_back [] = []
+without_back (c ∷ rest) = put_back c (without_back rest)
+
+abbrev pub trimmed : List ℕ → List ℕ
+trimmed text = without_back (without_front text)

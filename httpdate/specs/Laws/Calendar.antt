@@ -1,0 +1,302 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Years and months by formulas and tables, against the calendar's definition.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.httpdate.specs.Calendar use
+    IsReal, Moment, days_before, days_in_years, is_leap, month_lengths, seconds, sum
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A check of every number below a bound, which the proof checker computes
+
+abbrev pub every : ℕ → (ℕ → Bool) → Bool
+every zero _ = true
+every (suc n) test = cond (test n) (every n test) false
+
+pub every_is : (n : ℕ) (test : ℕ → Bool) (i : ℕ) → every n test ≡ true → i < n → test i ≡ true
+every_is zero test i _ below = absurd omega
+every_is (suc n) test i fine below =
+    let here : test n ≡ true = grind_qf only fine in
+    let others : every n test ≡ true = grind_qf only fine in
+    let cases : (i ≡ n) ⊎ (i < n) = omega in
+    elim cases [ inl same ↦ ap test same ∙ here | inr less ↦ every_is n test i others less ]
+
+-- ---- Years
+
+year_length : (b : Bool) → sum (month_lengths b) ≡ 365 + cond b 1 0
+year_length true = refl
+year_length false = refl
+
+-- How many leap years there are up to this one
+abbrev pub leap_years : ℕ → ℕ
+leap_years year = year / 4 - year / 100 + year / 400
+
+pub one_more : (year : ℕ) → leap_years (suc year) ≡ leap_years year + cond (is_leap (suc year)) 1 0
+one_more year = grind_qf
+
+pub years_are : (years : ℕ) → days_in_years years + 477 ≡ years * 365 + leap_years (years + 1969)
+years_are zero = refl
+years_are (suc years) =
+    let before : days_in_years years + 477 ≡ years * 365 + leap_years (years + 1969) = years_are years in
+    let next : leap_years (1970 + years) ≡ leap_years (years + 1969) + cond (is_leap (1970 + years)) 1 0 =
+      subst (λ year. leap_years year ≡ leap_years (years + 1969) + cond (is_leap year) 1 0) (swap years)
+        (one_more (years + 1969)) in
+    let same : leap_years (suc years + 1969) ≡ leap_years (1970 + years) = ap leap_years (swap' years) in
+      step (days_in_years years) years (leap_years (years + 1969)) (leap_years (suc years + 1969))
+        (cond (is_leap (1970 + years)) 1 0) (sum (month_lengths (is_leap (1970 + years)))) before
+        (year_length (is_leap (1970 + years))) (same ∙ next)
+  where
+    swap : (years : ℕ) → suc (years + 1969) ≡ 1970 + years
+    swap years = omega
+    swap' : (years : ℕ) → suc years + 1969 ≡ 1970 + years
+    swap' years = omega
+    step : (days years leaps leaps' one length : ℕ) → days + 477 ≡ years * 365 + leaps → length ≡ 365 + one
+        → leaps' ≡ leaps + one → days + length + 477 ≡ suc years * 365 + leaps'
+    step days years leaps leaps' one length before is next = omega
+
+pub year_start : (year : ℕ) → 1970 ≤ year → days_in_years (year - 1970) + 477
+    ≡ (year - 1970) * 365 + leap_years (year - 1)
+year_start year from =
+    let same : year - 1970 + 1969 ≡ year - 1 = omega in
+      years_are (year - 1970) ∙ ap (λ it. (year - 1970) * 365 + leap_years it) same
+
+-- ---- Months
+
+-- The month of a day in a year that starts in March, counted from 3 to 14, and the day in that month from 0 on
+abbrev pub month_of : ℕ → ℕ
+month_of day = (2141 * day + 197913) / 65536
+
+abbrev pub day_of : ℕ → ℕ
+day_of day = (2141 * day + 197913) % 65536 / 2141
+
+-- What they are in a year that starts in January
+abbrev pub IsDay : (leap : Bool) (month day in_year : ℕ) → Type 0
+IsDay leap month day in_year =
+    (1 ≤ month) × (month ≤ 12) × (day < get_or (month_lengths leap) (month - 1) 0)
+    × (sum (take (month - 1) (month_lengths leap)) + day ≡ in_year)
+
+check : (leap : Bool) (month day in_year : ℕ) → Bool
+check leap month day in_year =
+    leb 1 month && leb month 12 && ltb day (get_or (month_lengths leap) (month - 1) 0)
+    && eqb (sum (take (month - 1) (month_lengths leap)) + day) in_year
+
+checked : (leap : Bool) (month day in_year : ℕ) → check leap month day in_year ≡ true
+    → IsDay leap month day in_year
+unfolding check
+checked leap month day in_year is =
+    go (get_or (month_lengths leap) (month - 1) 0) (sum (take (month - 1) (month_lengths leap))) is
+  where
+    go : (length before : ℕ)
+        → (leb 1 month && leb month 12 && ltb day length && eqb (before + day) in_year) ≡ true
+        → (1 ≤ month) × (month ≤ 12) × (day < length) × (before + day ≡ in_year)
+    go length before is = grind_qf
+
+from_march : Bool → ℕ → Bool
+from_march leap day = check leap (month_of day) (day_of day) (day + 59 + cond leap 1 0)
+
+new_year : Bool → ℕ → Bool
+new_year leap day = check leap (month_of (306 + day) - 12) (day_of (306 + day)) day
+
+march_holds : (leap : Bool) → every 306 (from_march leap) ≡ true
+unfolding from_march check
+march_holds true = refl
+march_holds false = refl
+
+new_year_holds : (leap : Bool) → every (59 + cond leap 1 0) (new_year leap) ≡ true
+unfolding new_year check
+new_year_holds true = refl
+new_year_holds false = refl
+
+pub march : (leap : Bool) (day : ℕ) → day < 306 → IsDay leap (month_of day) (day_of day) (day + 59 + cond leap 1 0)
+unfolding from_march
+march leap day early =
+    checked leap (month_of day) (day_of day) (day + 59 + cond leap 1 0)
+      (every_is 306 (from_march leap) day (march_holds leap) early)
+
+pub january : (leap : Bool) (day : ℕ) → 306 ≤ day → day < 365 + cond leap 1 0
+    → IsDay leap (month_of day - 12) (day_of day) (day - 306)
+unfolding new_year
+january leap day late short =
+    let same : 306 + (day - 306) ≡ day = omega in
+    subst (λ it. IsDay leap (month_of it - 12) (day_of it) (day - 306)) same
+      (checked leap (month_of (306 + (day - 306)) - 12) (day_of (306 + (day - 306))) (day - 306)
+        (every_is (59 + cond leap 1 0) (new_year leap) (day - 306) (new_year_holds leap) (less (cond leap 1 0) short)))
+  where
+    less : (one : ℕ) → day < 365 + one → day - 306 < 59 + one
+    less one short = omega
+
+-- ---- Days
+
+-- A day counted from 1 March of the year 0: its century, the year in that, and the day in that
+record Parts (n c y day : ℕ) : Type 0 where
+  whole : n ≡ 36524 * c + c / 4 + (365 * y + y / 4 + day)
+  year_small : y < 100
+  day_small : day ≤ 365
+  leap_day : day ≡ 365 → is_leap (100 * c + y + 1) ≡ true
+
+parts : (n c y day : ℕ) → c ≡ (4 * n + 3) / 146097 → y ≡ ((4 * n + 3) % 146097 / 4 * 4 + 3) / 1461
+    → day ≡ ((4 * n + 3) % 146097 / 4 * 4 + 3) % 1461 / 4 → Parts n c y day
+parts n c y day c-is y-is day-is =
+    let r : (r : ℕ) × (r ≡ (4 * n + 3) % 146097 / 4) = ((4 * n + 3) % 146097 / 4, refl) in
+    let first : (n ≡ 36524 * c + c / 4 + r.0) × (r.0 ≤ 36524) × (r.0 ≡ 36524 → c % 4 ≡ 3) =
+      (omega, omega, λ is. omega) in
+    let second : (r.0 ≡ 365 * y + y / 4 + day) × (y < 100) × (day ≤ 365) × (day ≡ 365 → y % 4 ≡ 3)
+        × (day ≡ 365 → y ≡ 99 → r.0 ≡ 36524) =
+      (omega, omega, omega, λ is. omega, λ is last. omega) in
+      record {
+        whole = omega;
+        year_small = second.1;
+        day_small = second.2;
+        leap_day = λ is. leap c y (second.3 is) second.1 (λ last. first.2 (second.4 is last));
+      }
+  where
+    leap : (c y : ℕ) → y % 4 ≡ 3 → y < 100 → (y ≡ 99 → c % 4 ≡ 3) → is_leap (100 * c + y + 1) ≡ true
+    leap c y fourth small century =
+        let cases : (y ≡ 99) ⊎ (y < 99) = omega in
+        elim cases [
+          | inl last ↦
+            let here : c % 4 ≡ 3 = century last in
+            let four : (100 * c + y + 1) % 4 ≡ 0 = omega in
+            let hundred : (100 * c + y + 1) % 400 ≡ 0 = omega in
+              grind_qf only (four, hundred)
+          | inr less ↦
+            let four : (100 * c + y + 1) % 4 ≡ 0 = omega in
+            let hundred : ¬ ((100 * c + y + 1) % 100 ≡ 0) = omega in
+              grind_qf only (four, hundred)
+        ]
+
+-- A real date on which so many days have passed since the start of 1970
+abbrev pub IsOn : (year month day days : ℕ) → Type 0
+IsOn year month day days =
+    (1970 ≤ year × year ≤ 9999) × (1 ≤ month × month ≤ 12)
+    × (day < get_or (month_lengths (is_leap year)) (month - 1) 0)
+    × (days_in_years (year - 1970) + sum (take (month - 1) (month_lengths (is_leap year))) + day ≡ days)
+
+pub on : (days c y day year month : ℕ) → days < 2932897
+    → c ≡ (4 * (days + 719468) + 3) / 146097
+    → y ≡ ((4 * (days + 719468) + 3) % 146097 / 4 * 4 + 3) / 1461
+    → day ≡ ((4 * (days + 719468) + 3) % 146097 / 4 * 4 + 3) % 1461 / 4
+    → (306 ≤ day) × (year ≡ 100 * c + y + 1) × (month ≡ month_of day - 12)
+      ⊎ (day < 306) × (year ≡ 100 * c + y) × (month ≡ month_of day)
+    → IsOn year month (day_of day) days
+on days c y day year month small c-is y-is day-is (inl way) =
+    let it : Parts (days + 719468) c y day = parts (days + 719468) c y day c-is y-is day-is in
+    let leap : day ≡ 365 → is_leap year ≡ true = λ last. ap is_leap way.1 ∙ it.leap_day last in
+    let short : day < 365 + cond (is_leap year) 1 0 = last_day (is_leap year) it.day_small leap in
+    let here : IsDay (is_leap year) (month_of day - 12) (day_of day) (day - 306) =
+      january (is_leap year) day way.0 short in
+    let here' : IsDay (is_leap year) month (day_of day) (day - 306) =
+      subst (λ month. IsDay (is_leap year) month (day_of day) (day - 306)) (sym way.2) here in
+    let from : 1970 ≤ year = omega (way, it.whole, it.year_small, it.day_small) in
+    let start : days_in_years (year - 1970) + 477 ≡ (year - 1970) * 365 + leap_years (year - 1) =
+      year_start year from in
+    let leaps : leap_years (year - 1) ≡ 25 * c + y / 4 - c + c / 4 = omega (way.1, it.year_small) in
+      ((from, omega (way, it.whole, it.year_small)), (here'.0, here'.1), here'.2,
+        total (days_in_years (year - 1970)) (sum (take (month - 1) (month_lengths (is_leap year)))) (day_of day)
+          (leap_years (year - 1)) start leaps here'.3 way.0 way.1 it.whole)
+  where
+    last_day : (b : Bool) → day ≤ 365 → (day ≡ 365 → b ≡ true) → day < 365 + cond b 1 0
+    last_day true most _ = omega
+    last_day false most is =
+        let cases : (day ≡ 365) ⊎ (day < 365) = omega in
+        elim cases [ inl last ↦ absurd (cc only (is last)) | inr less ↦ omega only less ]
+    total : (years before in_month leaps : ℕ) → years + 477 ≡ (year - 1970) * 365 + leaps
+        → leaps ≡ 25 * c + y / 4 - c + c / 4 → before + in_month ≡ day - 306 → 306 ≤ day
+        → year ≡ 100 * c + y + 1 → days + 719468 ≡ 36524 * c + c / 4 + (365 * y + y / 4 + day)
+        → years + before + in_month ≡ days
+    total years before in_month leaps start leaps-is here late year-is whole = omega
+on days c y day year month small c-is y-is day-is (inr way) =
+    let it : Parts (days + 719468) c y day = parts (days + 719468) c y day c-is y-is day-is in
+    let here : IsDay (is_leap year) (month_of day) (day_of day) (day + 59 + cond (is_leap year) 1 0) =
+      march (is_leap year) day way.0 in
+    let here' : IsDay (is_leap year) month (day_of day) (day + 59 + cond (is_leap year) 1 0) =
+      subst (λ month. IsDay (is_leap year) month (day_of day) (day + 59 + cond (is_leap year) 1 0)) (sym way.2) here in
+    let from : 1970 ≤ year = omega (way, it.whole, it.year_small) in
+    let start : days_in_years (year - 1970) + 477 ≡ (year - 1970) * 365 + leap_years (year - 1) =
+      year_start year from in
+    let same : suc (year - 1) ≡ year = omega only from in
+    let one : leap_years year ≡ leap_years (year - 1) + cond (is_leap year) 1 0 =
+      subst (λ it. leap_years it ≡ leap_years (year - 1) + cond (is_leap it) 1 0) same (one_more (year - 1)) in
+    let leaps : leap_years year ≡ 25 * c + y / 4 - c + c / 4 = omega (way.1, it.year_small) in
+      ((from, omega (way, it.whole, it.year_small)), (here'.0, here'.1), here'.2,
+        total (days_in_years (year - 1970)) (sum (take (month - 1) (month_lengths (is_leap year)))) (day_of day)
+          (leap_years (year - 1)) (cond (is_leap year) 1 0) (leap_years year) start one leaps here'.3 way.1 it.whole
+          from)
+  where
+    total : (years before in_month leaps one leaps' : ℕ) → years + 477 ≡ (year - 1970) * 365 + leaps
+        → leaps' ≡ leaps + one → leaps' ≡ 25 * c + y / 4 - c + c / 4 → before + in_month ≡ day + 59 + one
+        → year ≡ 100 * c + y → days + 719468 ≡ 36524 * c + c / 4 + (365 * y + y / 4 + day) → 1970 ≤ year
+        → years + before + in_month ≡ days
+    total years before in_month leaps one leaps' start more leaps-is here year-is whole from = omega
+
+-- ---- The other way
+
+abbrev fits : (leap : Bool) (n : ℕ) → Bool
+fits leap n =
+    eqb (sum (take n (month_lengths leap)) + get_or (month_lengths leap) n 0) (sum (take (suc n) (month_lengths leap)))
+    && leb (sum (take (suc n) (month_lengths leap))) (365 + cond leap 1 0)
+
+ends_hold : (leap : Bool) → every 12 (fits leap) ≡ true
+ends_hold true = refl
+ends_hold false = refl
+
+-- Each month ends in the same year, and where the next one starts.
+pub month_end : (leap : Bool) (month : ℕ) → 1 ≤ month → month ≤ 12
+    → (sum (take (month - 1) (month_lengths leap)) + get_or (month_lengths leap) (month - 1) 0
+        ≡ sum (take (suc (month - 1)) (month_lengths leap)))
+      × (sum (take (suc (month - 1)) (month_lengths leap)) ≤ 365 + cond leap 1 0)
+month_end leap month from to =
+    let is : fits leap (month - 1) ≡ true = every_is 12 (fits leap) (month - 1) (ends_hold leap) omega in
+      go (sum (take (month - 1) (month_lengths leap))) (get_or (month_lengths leap) (month - 1) 0)
+        (sum (take (suc (month - 1)) (month_lengths leap))) (365 + cond leap 1 0) is
+  where
+    go : (before length next year : ℕ) → (eqb (before + length) next && leb next year) ≡ true
+        → (before + length ≡ next) × (next ≤ year)
+    go before length next year is = grind_qf only is
+
+-- A date is before the end of its year.
+pub in_year : (at : Moment) → IsReal at
+    → days_before at < days_in_years (at.year - 1970) + 365 + cond (is_leap at.year) 1 0
+in_year at real =
+    let it : (sum (take (at.month - 1) (month_lengths (is_leap at.year)))
+            + get_or (month_lengths (is_leap at.year)) (at.month - 1) 0
+          ≡ sum (take (suc (at.month - 1)) (month_lengths (is_leap at.year))))
+        × (sum (take (suc (at.month - 1)) (month_lengths (is_leap at.year))) ≤ 365 + cond (is_leap at.year) 1 0) =
+      month_end (is_leap at.year) at.month real.1.0 real.1.1 in
+      go (days_in_years (at.year - 1970)) (sum (take (at.month - 1) (month_lengths (is_leap at.year))))
+        (get_or (month_lengths (is_leap at.year)) (at.month - 1) 0)
+        (sum (take (suc (at.month - 1)) (month_lengths (is_leap at.year)))) (cond (is_leap at.year) 1 0) it.0 it.1
+        real.2
+  where
+    go : (years before length next one : ℕ) → before + length ≡ next → next ≤ 365 + one
+        → (1 ≤ at.day × at.day ≤ length) → years + before + (at.day - 1) < years + 365 + one
+    go years before length next one is most day = omega
+
+pub before_end : (at : Moment) → IsReal at → seconds at < 253402300800
+before_end at real =
+    let start : days_in_years (at.year - 1970) + 477 ≡ (at.year - 1970) * 365 + leap_years (at.year - 1) =
+      year_start at.year real.0.0 in
+    let same : suc (at.year - 1) ≡ at.year = omega only (real.0) in
+    let one : leap_years at.year ≡ leap_years (at.year - 1) + cond (is_leap at.year) 1 0 =
+      subst (λ it. leap_years it ≡ leap_years (at.year - 1) + cond (is_leap it) 1 0) same (one_more (at.year - 1)) in
+      go (days_before at) (days_in_years (at.year - 1970)) (leap_years (at.year - 1)) (cond (is_leap at.year) 1 0)
+        (leap_years at.year) start one refl (in_year at real) real.0 real.3
+  where
+    go : (days years leaps one leaps' : ℕ) → years + 477 ≡ (at.year - 1970) * 365 + leaps → leaps' ≡ leaps + one
+        → leaps' ≡ at.year / 4 - at.year / 100 + at.year / 400 → days < years + 365 + one
+        → (1970 ≤ at.year × at.year ≤ 9999) → (at.hour < 24 × at.minute < 60 × at.second < 60)
+        → days * 86400 + at.hour * 3600 + at.minute * 60 + at.second < 253402300800
+    go days years leaps one leaps' start more is less year clock =
+        let small : days < 2932897 = omega in
+          omega only (small, clock)
+
+-- The time of the day
+pub clock_is : (days rest time : ℕ) → days ≡ time / 86400 → rest ≡ time % 86400
+    → days * 86400 + rest / 3600 * 3600 + rest % 3600 / 60 * 60 + rest % 60 ≡ time
+clock_is days rest time days-is rest-is = omega

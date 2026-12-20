@@ -1,0 +1,21 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the contracts mean. `Calendar` says when a date is, and `Texts` how HTTP writes one.
+
+mod specs where
+
+pub mod Calendar
+pub mod Examples
+-- A reader of the contracts can skip `Laws` and `Steps`.
+pub mod Laws
+pub mod Steps
+pub mod Texts
+pub mod Times
+
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+pub from Rattle.httpdate.specs.Calendar use *
+pub from Rattle.httpdate.specs.Steps use *
+pub from Rattle.httpdate.specs.Texts use *
+pub from Rattle.httpdate.specs.Times use *
+pub use Rattle.std.specs.System.Time as time

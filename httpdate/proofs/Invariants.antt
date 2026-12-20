@@ -1,0 +1,19 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.httpdate.crate.given as asked_for
+from Rattle.httpdate.specs use trimmed, without_back, without_front
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub read-trimmed : asked_for.read-trimmed-given {𝓁, _}
+read-trimmed = record {
+  loop-text = λ now. without_front now.text.now ≡ without_front now.args.text.now;
+  loop-text-measure = λ now. length now.text;
+  loop-text-2 = λ now. without_back now.text.now ≡ trimmed now.args.text.now;
+  loop-text-2-measure = λ now. length now.text;
+}

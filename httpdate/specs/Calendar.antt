@@ -1,0 +1,60 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Gregorian calendar, with today's rule for leap years in every year, and how many seconds a date is after the
+-- start of 1970. Each day has 86400 seconds, as in Unix time, which leaves out leap seconds.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use get_or, take
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+pub record Moment : Type 0 where
+  pub year : ℕ
+  -- From 1 to 12
+  pub month : ℕ
+  -- From 1 on
+  pub day : ℕ
+  pub hour : ℕ
+  pub minute : ℕ
+  pub second : ℕ
+
+-- Every fourth year is a leap year, but of the years that end a century only every fourth one.
+abbrev pub is_leap : (year : ℕ) → Bool
+is_leap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)
+
+-- January to December
+abbrev pub month_lengths : (leap : Bool) → List ℕ
+month_lengths leap = [ 31, cond leap 29 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 ]
+
+abbrev pub sum : List ℕ → ℕ
+sum [] = 0
+sum (n ∷ rest) = n + sum rest
+
+-- From the start of 1970 to the start of the year that comes so many years later
+abbrev pub days_in_years : (years : ℕ) → ℕ
+days_in_years zero = 0
+days_in_years (suc years) = days_in_years years + sum (month_lengths (is_leap (1970 + years)))
+
+-- From the start of 1970 to a date
+abbrev pub days_before : Moment → ℕ
+days_before at =
+    days_in_years (at.year - 1970)
+    + sum (take (at.month - 1) (month_lengths (is_leap at.year)))
+    + (at.day - 1)
+
+abbrev pub seconds : Moment → ℕ
+seconds at = days_before at * 86400 + at.hour * 3600 + at.minute * 60 + at.second
+
+-- 0 is a Monday, and 6 a Sunday. 1 January 1970 was a Thursday.
+abbrev pub weekday : Moment → ℕ
+weekday at = (days_before at + 3) % 7
+
+-- The month has that day, and the day has that time. The years are those that this library knows.
+abbrev pub IsReal : Moment → Type 0
+IsReal at =
+    (1970 ≤ at.year × at.year ≤ 9999)
+    × (1 ≤ at.month × at.month ≤ 12)
+    × (1 ≤ at.day × at.day ≤ get_or (month_lengths (is_leap at.year)) (at.month - 1) 0)
+    × (at.hour < 24 × at.minute < 60 × at.second < 60)

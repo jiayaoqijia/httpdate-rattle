@@ -1,0 +1,247 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each format's texts look like from outside, and that a text has no more than one reading.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, seconds, weekday
+from Rattle.httpdate.specs.Laws.Calendar use before_end, every, every_is
+from Rattle.httpdate.specs.Laws.Dates use
+    IsRfc850, after_name, asctime_of, imf_of, regroup, rfc850_of, short_day, short_month
+from Rattle.httpdate.specs.Laws.Spaces use around, left
+from Rattle.httpdate.specs.Steps use Finds, IsAsctime, ReadsDate, is_space, trimmed
+from Rattle.httpdate.specs.Texts use
+    AreSpaces, IsHttpDate, IsWritten, asctime, day_name, four_digits, imf_fixdate, month_name, rfc850, two_digits
+from Rattle.httpdate.specs.Times use end
+from native.Bool use leb
+from native.List use get_or, length, length-append, take
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- No date starts or ends with white space
+
+record Dark (date : List ℕ) : Type 0 where
+  first : ℕ
+  rest : List ℕ
+  starts : date ≡ first ∷ rest
+  first_dark : is_space first ≡ false
+  most : List ℕ
+  last : ℕ
+  ends : date ≡ most ++ [ last ]
+  last_dark : is_space last ≡ false
+
+names_hold : every 7 (λ n. not (is_space (get_or (day_name n) 0 32))) ≡ true
+names_hold = refl
+
+name_dark : (at : Moment) → is_space (get_or (day_name (weekday at)) 0 32) ≡ false
+name_dark at =
+    let is : not (is_space (get_or (day_name (weekday at)) 0 32)) ≡ true =
+      every_is 7 (λ n. not (is_space (get_or (day_name n) 0 32))) (weekday at) names_hold omega in
+      flip (is_space (get_or (day_name (weekday at)) 0 32)) is
+  where
+    flip : (b : Bool) → not b ≡ true → b ≡ false
+    flip true is = sym is
+    flip false _ = refl
+
+first_letter : (name : List ℕ) (a b c : ℕ) → take 3 name ≡ [ a, b, c ] → is_space (get_or name 0 32) ≡ false
+    → is_space a ≡ false
+first_letter [] a b c is _ = absurd (grind_qf only (ap length is))
+first_letter (d ∷ name) a b c is dark = ap is_space (sym (ap (λ it. get_or it 0 32) is)) ∙ dark
+
+digits_hold : every 10 (λ n. not (is_space (48 + n))) ≡ true
+digits_hold = refl
+
+digit_dark : (n : ℕ) → n < 10 → is_space (48 + n) ≡ false
+digit_dark n small = grind_qf
+
+imf_outside : (at : Moment) → IsReal at → Dark (imf_fixdate at) × (length (imf_fixdate at) ≡ 29)
+imf_outside at real =
+    let w : (a b c : ℕ) × (take 3 (day_name (weekday at)) ≡ [ a, b, c ]) = short_day at in
+    let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+    let same : imf_of [ w.0, w.1, w.2 ] (two_digits at.day) [ m.0, m.1, m.2 ] (four_digits at.year)
+          (two_digits at.hour) (two_digits at.minute) (two_digits at.second)
+        ≡ imf_fixdate at =
+      sym (λ j. imf_of (w.3 j) (two_digits at.day) (m.3 j) (four_digits at.year) (two_digits at.hour)
+        (two_digits at.minute) (two_digits at.second)) in
+      subst (λ it. Dark it × (length it ≡ 29)) same
+        (record {
+          first = w.0;
+          rest = _;
+          starts = refl;
+          first_dark = first_letter (day_name (weekday at)) w.0 w.1 w.2 w.3 (name_dark at);
+          most = take 28 (imf_of [ w.0, w.1, w.2 ] (two_digits at.day) [ m.0, m.1, m.2 ] (four_digits at.year)
+            (two_digits at.hour) (two_digits at.minute) (two_digits at.second));
+          last = 84;
+          ends = refl;
+          last_dark = refl;
+        }, refl)
+
+asctime_outside : (at : Moment) → IsReal at → (e0 e1 : ℕ)
+    → Dark (asctime [ e0, e1 ] at) × (length (asctime [ e0, e1 ] at) ≡ 24)
+asctime_outside at real e0 e1 =
+    let w : (a b c : ℕ) × (take 3 (day_name (weekday at)) ≡ [ a, b, c ]) = short_day at in
+    let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+    let same : asctime_of [ w.0, w.1, w.2 ] [ m.0, m.1, m.2 ] [ e0, e1 ] (two_digits at.hour) (two_digits at.minute)
+          (two_digits at.second) (four_digits at.year)
+        ≡ asctime [ e0, e1 ] at =
+      sym (λ j. asctime_of (w.3 j) (m.3 j) [ e0, e1 ] (two_digits at.hour) (two_digits at.minute)
+        (two_digits at.second) (four_digits at.year)) in
+      subst (λ it. Dark it × (length it ≡ 24)) same
+        (record {
+          first = w.0;
+          rest = _;
+          starts = refl;
+          first_dark = first_letter (day_name (weekday at)) w.0 w.1 w.2 w.3 (name_dark at);
+          most = take 23 (asctime_of [ w.0, w.1, w.2 ] [ m.0, m.1, m.2 ] [ e0, e1 ] (two_digits at.hour)
+            (two_digits at.minute) (two_digits at.second) (four_digits at.year));
+          last = 48 + at.year % 100 % 10;
+          ends = refl;
+          last_dark = digit_dark (at.year % 100 % 10) omega;
+        }, refl)
+
+sizes_hold : every 7 (λ n. leb 6 (length (day_name n)) && leb (length (day_name n)) 9) ≡ true
+sizes_hold = refl
+
+split_first : (name : List ℕ) → is_space (get_or name 0 32) ≡ false
+    → (first : ℕ) × (rest : List ℕ) × (name ≡ first ∷ rest) × (is_space first ≡ false)
+split_first [] dark = absurd (cc only dark)
+split_first (c ∷ name) dark = (c, name, refl, dark)
+
+rfc850_outside : (at : Moment) → IsReal at
+    → Dark (rfc850 at) × (30 ≤ length (rfc850 at)) × (length (rfc850 at) ≤ 33)
+rfc850_outside at real =
+    let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+    let name : List ℕ = day_name (weekday at) in
+    let rest : List ℕ =
+      after_name (48 + at.day / 10) (48 + at.day % 10) m.0 m.1 m.2 (48 + at.year % 100 / 10)
+        (48 + at.year % 100 % 10) (48 + at.hour / 10) (48 + at.hour % 10) (48 + at.minute / 10)
+        (48 + at.minute % 10) (48 + at.second / 10) (48 + at.second % 10) in
+    let same : rfc850 at ≡ name ++ rest =
+      (λ j. rfc850_of name (two_digits at.day) (m.3 j) (two_digits (at.year % 100)) (two_digits at.hour)
+        (two_digits at.minute) (two_digits at.second))
+      ∙ regroup name (48 + at.day / 10) (48 + at.day % 10) m.0 m.1 m.2 (48 + at.year % 100 / 10)
+        (48 + at.year % 100 % 10) (48 + at.hour / 10) (48 + at.hour % 10) (48 + at.minute / 10)
+        (48 + at.minute % 10) (48 + at.second / 10) (48 + at.second % 10) in
+    let start : (first : ℕ) × (more : List ℕ) × (name ≡ first ∷ more) × (is_space first ≡ false) =
+      split_first name (name_dark at) in
+    let size : (leb 6 (length name) && leb (length name) 9) ≡ true =
+      every_is 7 (λ n. leb 6 (length (day_name n)) && leb (length (day_name n)) 9) (weekday at) sizes_hold omega in
+    let total : length (name ++ rest) ≡ length name + 24 = length-append name rest in
+    let sizes : (30 ≤ length (name ++ rest)) × (length (name ++ rest) ≤ 33) = grind_qf only (size, total) in
+      subst (λ it. Dark it × (30 ≤ length it) × (length it ≤ 33)) (sym same)
+        (record {
+          first = start.0;
+          rest = start.1 ++ rest;
+          starts = ap (λ it. it ++ rest) start.2;
+          first_dark = start.3;
+          most = name ++ take 23 rest;
+          last = 84;
+          ends = sym (append_assoc name (take 23 rest) [ 84 ]);
+          last_dark = refl;
+        }, sizes.0, sizes.1)
+
+-- ---- The length says which format it is
+
+abbrev pub IsOneOf : List ℕ → Moment → Type 0
+IsOneOf date at =
+    (length date ≡ 29) × (date ≡ imf_fixdate at)
+    ⊎ (length date ≡ 24) × IsAsctime date at
+    ⊎ (30 ≤ length date) × (length date ≤ 33) × IsRfc850 date at
+
+outside : (date : List ℕ) (at : Moment) → IsReal at → IsWritten date at → Dark date × IsOneOf date at
+outside date at real (inl is) =
+    let it : Dark (imf_fixdate at) × (length (imf_fixdate at) ≡ 29) = imf_outside at real in
+      (subst Dark (sym is) it.0, inl (ap length is ∙ it.1, is))
+outside date at real (inr (inl is)) =
+    let it : Dark (rfc850 at) × (30 ≤ length (rfc850 at)) × (length (rfc850 at) ≤ 33) = rfc850_outside at real in
+      (subst Dark (sym is.0) it.0,
+        inr (inr (subst (λ it. 30 ≤ length it) (sym is.0) it.1, subst (λ it. length it ≤ 33) (sym is.0) it.2, is)))
+outside date at real (inr (inr (inl is))) =
+    let it : Dark (asctime (two_digits at.day) at) × (length (asctime (two_digits at.day) at) ≡ 24) =
+      asctime_outside at real (48 + at.day / 10) (48 + at.day % 10) in
+      (subst Dark (sym is) it.0, inr (inl (ap length is ∙ it.1, inl is)))
+outside date at real (inr (inr (inr is))) =
+    let it : Dark (asctime [ 32, 48 + at.day ] at) × (length (asctime [ 32, 48 + at.day ] at) ≡ 24) =
+      asctime_outside at real 32 (48 + at.day) in
+      (subst Dark (sym is.0) it.0, inr (inl (ap length is.0 ∙ it.1, inr is)))
+
+pub written : (date : List ℕ) (at : Moment) → IsOneOf date at → IsWritten date at
+written date at (inl is) = inl is.1
+written date at (inr (inl (_, inl is))) = inr (inr (inl is))
+written date at (inr (inl (_, inr is))) = inr (inr (inr is))
+written date at (inr (inr is)) = inr (inl is.2)
+
+-- What is left without the white space is the date.
+pub inside : (text : List ℕ) (time : ℕ) → IsHttpDate text time
+    → (at : Moment) × IsReal at × (seconds at ≡ time) × IsOneOf (trimmed text) at
+inside text time is =
+    let it : Dark is.4 × IsOneOf is.4 is.0 = outside is.4 is.0 is.1 is.6 in
+    let same : trimmed text ≡ is.4 =
+      ap trimmed is.9
+      ∙ left is.3 is.4 is.5 it.0.first it.0.last it.0.rest it.0.most is.7 is.8 it.0.starts it.0.first_dark it.0.ends
+        it.0.last_dark in
+      (is.0, is.1, is.2, subst (λ date. IsOneOf date is.0) (sym same) it.1)
+
+pub with_spaces : (text : List ℕ) (time : ℕ) (at : Moment) → IsReal at → seconds at ≡ time
+    → IsOneOf (trimmed text) at → IsHttpDate text time
+with_spaces text time at real is-time is =
+    let it : (before after : List ℕ) × AreSpaces before × AreSpaces after × (text ≡ before ++ trimmed text ++ after) =
+      around text in
+      (at, real, is-time, it.0, trimmed text, it.1, written (trimmed text) at is, it.2, it.3, it.4)
+
+-- So it's enough to read what is left in the one format that has its length.
+by_format : (IsText : List ℕ → Moment → Type 0) (text : List ℕ) (result : Option ℕ)
+    → ((at : Moment) → IsText (trimmed text) at → IsOneOf (trimmed text) at)
+    → ((at : Moment) → IsOneOf (trimmed text) at → IsText (trimmed text) at)
+    → Finds IsText (trimmed text) result → ReadsDate text result
+by_format IsText text (some time) to from found = with_spaces text time found.0 found.1 found.2 (to found.0 found.3)
+by_format IsText text none to from found =
+    λ time is.
+      let it : (at : Moment) × IsReal at × (seconds at ≡ time) × IsOneOf (trimmed text) at = inside text time is in
+        found it.0 it.1 (from it.0 it.3)
+
+abbrev pub IsImf : List ℕ → Moment → Type 0
+IsImf text at = text ≡ imf_fixdate at
+
+pub in_29 : (text : List ℕ) (result : Option ℕ) → length (trimmed text) ≡ 29 → Finds IsImf (trimmed text) result
+    → ReadsDate text result
+in_29 text result size =
+    by_format IsImf text result (λ at is. inl (size, is)) (λ at is. elim is [
+      | inl one ↦ one.1
+      | inr (inl one) ↦ absurd (omega only (one.0, size))
+      | inr (inr one) ↦ absurd (omega only (one.0, size))
+    ])
+
+pub in_24 : (text : List ℕ) (result : Option ℕ) → length (trimmed text) ≡ 24 → Finds IsAsctime (trimmed text) result
+    → ReadsDate text result
+in_24 text result size =
+    by_format IsAsctime text result (λ at is. inr (inl (size, is))) (λ at is. elim is [
+      | inl one ↦ absurd (omega only (one.0, size))
+      | inr (inl one) ↦ one.1
+      | inr (inr one) ↦ absurd (omega only (one.0, size))
+    ])
+
+pub in_30_to_33 : (text : List ℕ) (result : Option ℕ) → 30 ≤ length (trimmed text) → length (trimmed text) ≤ 33
+    → Finds IsRfc850 (trimmed text) result → ReadsDate text result
+in_30_to_33 text result least most =
+    by_format IsRfc850 text result (λ at is. inr (inr (least, most, is))) (λ at is. elim is [
+      | inl one ↦ absurd (omega only (one.0, least))
+      | inr (inl one) ↦ absurd (omega only (one.0, least))
+      | inr (inr one) ↦ one.2
+    ])
+
+pub no_format : (text : List ℕ) → (length (trimmed text) < 30) ⊎ (33 < length (trimmed text))
+    → ¬ (length (trimmed text) ≡ 29) → ¬ (length (trimmed text) ≡ 24) → (time : ℕ) → ¬ (IsHttpDate text time)
+no_format text other not_imf not_asctime time is =
+    let it : (at : Moment) × IsReal at × (seconds at ≡ time) × IsOneOf (trimmed text) at = inside text time is in
+    elim it.3 [
+      | inl one ↦ not_imf one.0
+      | inr (inl one) ↦ not_asctime one.0
+      | inr (inr one) ↦ omega only (one.0, one.1, other)
+    ]
+
+pub known_time : (text : List ℕ) (time : ℕ) → IsHttpDate text time → time < end
+known_time text time is = subst (λ it. it < end) is.2 (before_end is.0 is.1)

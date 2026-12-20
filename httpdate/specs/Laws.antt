@@ -1,0 +1,79 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers.
+
+pub mod Calendar
+pub mod Dates
+pub mod Reading
+pub mod Spaces
+pub mod Unique
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, days_in_years, seconds
+from Rattle.httpdate.specs.Laws.Calendar use before_end, years_are
+from Rattle.httpdate.specs.Laws.Reading use IsOneOf, inside, known_time
+from Rattle.httpdate.specs.Laws.Unique use every_moment, one_moment, one_reading
+from Rattle.httpdate.specs.Steps use trimmed
+from Rattle.httpdate.specs.Texts use IsHttpDate, IsImfFixdate, imf_fixdate
+from Rattle.httpdate.specs.Times use end
+from std.List use List, append-nil, [], ◌++◌
+from std.Logic use inl
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The calendar
+
+-- Two real dates are the same if they are as many seconds after the start of 1970.
+pub one_date : (a b : Moment) → IsReal a → IsReal b → seconds a ≡ seconds b → a ≡ b
+one_date = one_moment
+
+-- Each time from 1970 up to the end of 9999 is that of a real date, and no other time is.
+pub every_time : (time : ℕ) → time < end → (at : Moment) × IsReal at × (seconds at ≡ time)
+every_time = every_moment
+
+pub in_range : (at : Moment) → IsReal at → seconds at < end
+in_range = before_end
+
+-- The year 10000 starts at `end`.
+pub end_is : end ≡ days_in_years (10000 - 1970) * 86400
+end_is =
+    let days : days_in_years 8030 + 477 ≡ 2933374 = years_are 8030 in
+      go (days_in_years 8030) days
+  where
+    go : (days : ℕ) → days + 477 ≡ 2933374 → 253402300800 ≡ days * 86400
+    go days is = omega
+
+-- ---- Texts
+
+-- A text stands for one time, or for none.
+pub one_time : (text : List ℕ) (a b : ℕ) → IsHttpDate text a → IsHttpDate text b → a ≡ b
+one_time text a b is is' =
+    let first : (at : Moment) × IsReal at × (seconds at ≡ a) × IsOneOf (trimmed text) at = inside text a is in
+    let second : (at : Moment) × IsReal at × (seconds at ≡ b) × IsOneOf (trimmed text) at = inside text b is' in
+      sym first.2
+      ∙ ap seconds (one_reading (trimmed text) first.0 second.0 first.1 second.1 first.3 second.3)
+      ∙ second.2
+
+-- A time has one text as an IMF-fixdate.
+pub one_text : (a b : List ℕ) (time : ℕ) → IsImfFixdate a time → IsImfFixdate b time → a ≡ b
+one_text a b time is is' =
+    is.3 ∙ ap imf_fixdate (one_moment is.0 is'.0 is.1 is'.1 (is.2 ∙ sym is'.2)) ∙ sym is'.3
+
+pub has_text : (time : ℕ) → time < end → (text : List ℕ) × IsImfFixdate text time
+has_text time small =
+    let at : (at : Moment) × IsReal at × (seconds at ≡ time) = every_moment time small in
+      (imf_fixdate at.0, (at.0, at.1, at.2, refl))
+
+-- What is written reads back as the same time, and as no other.
+pub reads_back : (text : List ℕ) (time : ℕ) → IsImfFixdate text time → IsHttpDate text time
+reads_back text time is = (is.0, is.1, is.2, [], text, [], inl is.3, tt, tt, nothing text)
+  where
+    nothing : (text : List ℕ) → text ≡ [] ++ text ++ []
+    nothing text = sym (append-nil text)
+
+pub reads_back_only : (text : List ℕ) (time other : ℕ) → IsImfFixdate text time → IsHttpDate text other → other ≡ time
+reads_back_only text time other is read = one_time text other time read (reads_back text time is)
+
+-- A text stands only for a time before the year 10000.
+pub known : (text : List ℕ) (time : ℕ) → IsHttpDate text time → time < end
+known = known_time

@@ -1,0 +1,144 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reading a date in any of the three formats. The length of the text says which one it can be.
+
+use crate::calendar::{self, Date};
+use crate::names;
+
+/// The seconds since 1970 that the text stands for.
+#[inline]
+pub(crate) fn date(text: &[u8]) -> Option<u64>
+    ensures { specs.ReadsDate text.now result }
+{
+    let date = trimmed(text);
+    match date.len() {
+        29 => imf_fixdate(date),
+        24 => asctime(date),
+        30..=33 => rfc850(date),
+        _ => None,
+    }
+}
+
+/// The text without the white space around it.
+#[inline(always)]
+fn trimmed(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.trimmed text.now }
+{
+    let mut text = text;
+    while let [first, rest @ ..] = text {
+        if !is_space(*first) {
+            break;
+        }
+        text = rest;
+    }
+    while let [rest @ .., last] = text {
+        if !is_space(*last) {
+            break;
+        }
+        text = rest;
+    }
+    text
+}
+
+#[inline(always)]
+fn is_space(c: u8) -> bool
+    ensures { result ≡ specs.is_space c }
+{
+    c == b' ' || (9 <= c && c <= 13)
+}
+
+/// `Sun, 06 Nov 1994 08:49:37 GMT`
+#[inline(always)]
+fn imf_fixdate(text: &[u8]) -> Option<u64>
+    ensures { specs.Finds (λ text at. text ≡ specs.imf_fixdate at) text.now result }
+{
+    let &[
+        w0, w1, w2, b',', b' ', d0, d1, b' ', m0, m1, m2, b' ', y0, y1, y2, y3, b' ', h0, h1, b':', n0, n1, b':', s0,
+        s1, b' ', b'G', b'M', b'T',
+    ] = text else {
+        return None;
+    };
+    calendar::time(Date {
+        year: four_digits(y0, y1, y2, y3),
+        month: names::month([m0, m1, m2]),
+        day: two_digits(d0, d1),
+        hour: two_digits(h0, h1),
+        minute: two_digits(n0, n1),
+        second: two_digits(s0, s1),
+        weekday: names::weekday([w0, w1, w2]),
+    })
+}
+
+/// `Sunday, 06-Nov-94 08:49:37 GMT`
+#[inline(always)]
+fn rfc850(text: &[u8]) -> Option<u64>
+    requires { 27 ≤ length text.now }
+    ensures { specs.Finds (λ text at. (text ≡ specs.rfc850 at) × at.year < 2070) text.now result }
+{
+    let (name, rest) = text.split_at(text.len() - 24);
+    let &[
+        b',', b' ', d0, d1, b'-', m0, m1, m2, b'-', y0, y1, b' ', h0, h1, b':', n0, n1, b':', s0, s1, b' ', b'G',
+        b'M', b'T',
+    ] = rest else {
+        return None;
+    };
+    let weekday = names::weekday([name[0], name[1], name[2]]);
+    if weekday >= 7 || name != names::long_weekday(weekday) {
+        return None;
+    }
+    let year = two_digits(y0, y1);
+    if year >= 100 {
+        return None;
+    }
+    calendar::time(Date {
+        year: if year < 70 { 2000 + year } else { 1900 + year },
+        month: names::month([m0, m1, m2]),
+        day: two_digits(d0, d1),
+        hour: two_digits(h0, h1),
+        minute: two_digits(n0, n1),
+        second: two_digits(s0, s1),
+        weekday,
+    })
+}
+
+/// `Sun Nov  6 08:49:37 1994`
+#[inline(always)]
+fn asctime(text: &[u8]) -> Option<u64>
+    ensures { specs.Finds specs.IsAsctime text.now result }
+{
+    let &[
+        w0, w1, w2, b' ', m0, m1, m2, b' ', d0, d1, b' ', h0, h1, b':', n0, n1, b':', s0, s1, b' ', y0, y1, y2, y3,
+    ] = text else {
+        return None;
+    };
+    calendar::time(Date {
+        year: four_digits(y0, y1, y2, y3),
+        month: names::month([m0, m1, m2]),
+        day: two_digits(if d0 == b' ' { b'0' } else { d0 }, d1),
+        hour: two_digits(h0, h1),
+        minute: two_digits(n0, n1),
+        second: two_digits(s0, s1),
+        weekday: names::weekday([w0, w1, w2]),
+    })
+}
+
+/// What the digits stand for, or 100 if one of them isn't a digit.
+#[inline(always)]
+fn two_digits(high: u8, low: u8) -> u32
+    ensures { specs.Stands specs.two_digits 0 100 [ high, low ] result }
+{
+    let high = high.wrapping_sub(b'0');
+    let low = low.wrapping_sub(b'0');
+    if high < 10 && low < 10 { (high * 10 + low) as u32 } else { 100 }
+}
+
+/// The same for four digits, and 10000.
+#[inline(always)]
+fn four_digits(a: u8, b: u8, c: u8, d: u8) -> u32
+    ensures { specs.Stands specs.four_digits 0 10000 [ a, b, c, d ] result }
+{
+    let high = two_digits(a, b);
+    let low = two_digits(c, d);
+    if high < 100 && low < 100 { high * 100 + low } else { 10_000 }
+}

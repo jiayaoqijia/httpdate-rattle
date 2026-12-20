@@ -1,0 +1,120 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! From a date to its seconds since 1970, and back.
+
+ghost { from native.List use get_or };
+
+#[derive(Clone, Copy)]
+pub(crate) struct Date {
+    pub year: u32,
+    /// From 1 to 12
+    pub month: u32,
+    /// From 1 on
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+    /// 0 is a Monday.
+    pub weekday: u32,
+}
+
+/// The days of the year before each month, and the month's own days. The second row is for leap years.
+const MONTHS: [[(u16, u16); 12]; 2] = [
+    [
+        (0, 31), (31, 28), (59, 31), (90, 30), (120, 31), (151, 30), (181, 31), (212, 31), (243, 30), (273, 31),
+        (304, 30), (334, 31),
+    ],
+    [
+        (0, 31), (31, 29), (60, 31), (91, 30), (121, 31), (152, 30), (182, 31), (213, 31), (244, 30), (274, 31),
+        (305, 30), (335, 31),
+    ],
+];
+
+#[inline(always)]
+fn is_leap(year: u32) -> bool
+    ensures { result ≡ specs.is_leap year }
+{
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// From the start of 1970 to the start of that year.
+#[inline(always)]
+fn days_to(year: u32) -> u32
+    requires { 1970 ≤ year × year ≤ 9999 }
+    ensures days { result ≡ specs.days_in_years (year - 1970) }
+    ensures small { result < 2 ^ 22 }
+{
+    let past = year - 1;
+    // Of the years up to 1969, 477 are leap years.
+    (year - 1970) * 365 + (past / 4 - past / 100 + past / 400 - 477)
+}
+
+/// From the start of a year to the start of that month, and the length of the month.
+#[inline(always)]
+fn month(is_leap: bool, month: u32) -> (u32, u32)
+    requires { 1 ≤ month × month ≤ 12 }
+    ensures before { result.0 ≡ specs.sum (take (month - 1) (specs.month_lengths is_leap)) }
+    ensures length { result.1 ≡ get_or (specs.month_lengths is_leap) (month - 1) 0 }
+    ensures small { result.0 < 2 ^ 16 × result.1 < 2 ^ 16 }
+{
+    let (before, length) = MONTHS[is_leap as usize][month as usize - 1];
+    (before as u32, length as u32)
+}
+
+/// The date's seconds since 1970, if it is a real one and has that weekday.
+#[inline(always)]
+pub(crate) fn time(date: Date) -> Option<u64>
+    ensures { specs.HasTime date result }
+{
+    if date.year < 1970 || date.year > 9999 || date.month == 0 || date.month > 12 || date.day == 0 {
+        return None;
+    }
+    if date.hour >= 24 || date.minute >= 60 || date.second >= 60 {
+        return None;
+    }
+    let (before, length) = month(is_leap(date.year), date.month);
+    if date.day > length {
+        return None;
+    }
+    let days = days_to(date.year) + before + (date.day - 1);
+    if (days + 3) % 7 != date.weekday {
+        return None;
+    }
+    Some(days as u64 * 86_400 + (date.hour * 3_600 + date.minute * 60 + date.second) as u64)
+}
+
+/// The date that is so many seconds after the start of 1970.
+///
+/// The days are counted by the method of Neri and Schneider, "Euclidean affine functions and their application to
+/// calendar algorithms" (2022). Its years start in March, so that a leap day is the last one.
+#[inline(always)]
+pub(crate) fn date(time: u64) -> Date
+    requires { time < specs.end }
+    ensures { specs.IsDateOf result time }
+{
+    let days = (time / 86_400) as u32;
+    let rest = (time % 86_400) as u32;
+
+    // From 1 March of the year 0
+    let quarters = 4 * (days + 719_468) + 3;
+    let century = quarters / 146_097;
+    let quarters = quarters % 146_097 / 4 * 4 + 3;
+    let year = quarters / 1_461;
+    let day = quarters % 1_461 / 4;
+    let parts = 2_141 * day + 197_913;
+    let (month, day_of_month) = (parts / 65_536, parts % 65_536 / 2_141);
+    let year = 100 * century + year;
+    // January and February are in the next year.
+    let (year, month) = if day >= 306 { (year + 1, month - 12) } else { (year, month) };
+
+    Date {
+        year,
+        month,
+        day: day_of_month + 1,
+        hour: rest / 3_600,
+        minute: rest % 3_600 / 60,
+        second: rest % 60,
+        weekday: (days + 3) % 7,
+    }
+}

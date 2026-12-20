@@ -1,0 +1,29 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::fmt::{self, Display, Formatter};
+use std::io;
+
+ghost { from Rattle.std.specs.Fmt use exactly };
+
+/// The text stands for no date.
+#[derive(Debug, Drop)]
+pub struct Error(pub(crate) ());
+
+impl std::error::Error for Error {}
+
+impl Display for Error {
+    ghost shows = { λ _. Some (exactly (specs.ascii "string contains no or an invalid date")) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("string contains no or an invalid date")
+    }
+}
+
+impl From<Error> for io::Error {
+    ghost from_gives = { λ _ error. error ≡ specs.other_error };
+
+    fn from(e: Error) -> io::Error {
+        io::Error::new(io::ErrorKind::Other, e)
+    }
+}

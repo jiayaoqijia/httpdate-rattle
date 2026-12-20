@@ -1,0 +1,97 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The three formats of RFC 9110, section 5.6.7, and which texts stand for a time.
+
+from Prim.Native.Char use code
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use Prim.Native.String as string
+from Prim.Native.String use String
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, seconds, weekday
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.List use get_or, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub ascii : String → List ℕ
+ascii string.[] = []
+ascii (c string.∷ rest) = code c ∷ ascii rest
+
+-- ---- The parts of a text
+
+abbrev pub day_name : (weekday : ℕ) → List ℕ
+day_name n =
+    get_or [
+      ascii "Monday", ascii "Tuesday", ascii "Wednesday", ascii "Thursday", ascii "Friday", ascii "Saturday",
+      ascii "Sunday"
+    ] n []
+
+abbrev pub month_name : (month : ℕ) → List ℕ
+month_name n =
+    get_or [
+      ascii "Jan", ascii "Feb", ascii "Mar", ascii "Apr", ascii "May", ascii "Jun", ascii "Jul", ascii "Aug",
+      ascii "Sep", ascii "Oct", ascii "Nov", ascii "Dec"
+    ] (n - 1) []
+
+abbrev pub two_digits : ℕ → List ℕ
+two_digits n = [ 48 + n / 10, 48 + n % 10 ]
+
+abbrev pub four_digits : ℕ → List ℕ
+four_digits n = two_digits (n / 100) ++ two_digits (n % 100)
+
+abbrev pub clock : Moment → List ℕ
+clock at = two_digits at.hour ++ ascii ":" ++ two_digits at.minute ++ ascii ":" ++ two_digits at.second
+
+-- ---- The formats
+
+-- Sun, 06 Nov 1994 08:49:37 GMT
+abbrev pub imf_fixdate : Moment → List ℕ
+imf_fixdate at =
+    take 3 (day_name (weekday at)) ++ ascii ", "
+    ++ two_digits at.day ++ ascii " " ++ month_name at.month ++ ascii " " ++ four_digits at.year ++ ascii " "
+    ++ clock at ++ ascii " GMT"
+
+-- Sunday, 06-Nov-94 08:49:37 GMT
+abbrev pub rfc850 : Moment → List ℕ
+rfc850 at =
+    day_name (weekday at) ++ ascii ", "
+    ++ two_digits at.day ++ ascii "-" ++ month_name at.month ++ ascii "-" ++ two_digits (at.year % 100) ++ ascii " "
+    ++ clock at ++ ascii " GMT"
+
+-- Sun Nov  6 08:49:37 1994
+abbrev pub asctime : (day : List ℕ) → Moment → List ℕ
+asctime day at =
+    take 3 (day_name (weekday at)) ++ ascii " " ++ month_name at.month ++ ascii " " ++ day ++ ascii " "
+    ++ clock at ++ ascii " " ++ four_digits at.year
+
+-- ---- What is read
+
+abbrev pub IsWritten : List ℕ → Moment → Type 0
+IsWritten text at =
+    (text ≡ imf_fixdate at)
+    -- Of the years that end in these two digits, it is the one from 1970 to 2069.
+    ⊎ ((text ≡ rfc850 at) × at.year < 2070)
+    ⊎ (text ≡ asctime (two_digits at.day) at)
+    -- A space in place of the first digit if that is 0
+    ⊎ ((text ≡ asctime [ 32, 48 + at.day ] at) × at.day < 10)
+
+-- Tab, line feed, vertical tab, form feed, carriage return and space
+abbrev pub AreSpaces : List ℕ → Type 0
+AreSpaces [] = Unit {0}
+AreSpaces (c ∷ rest) = ((9 ≤ c × c ≤ 13) ⊎ (c ≡ 32)) × AreSpaces rest
+
+-- The text stands for the time that is so many seconds after the start of 1970: it has a real date, with its own
+-- weekday, in one of the formats, and at most white space around that.
+abbrev pub IsHttpDate : List ℕ → (time : ℕ) → Type 0
+IsHttpDate text time =
+    (at : Moment) × IsReal at × (seconds at ≡ time)
+    × (before : List ℕ) × (date : List ℕ) × (after : List ℕ)
+    × IsWritten date at × AreSpaces before × AreSpaces after × (text ≡ before ++ date ++ after)
+
+abbrev pub Reads : {Error : Type 0} → List ℕ → Result ℕ Error → Type 0
+Reads text (Ok time) = IsHttpDate text time
+Reads text (Err _) = (time : ℕ) → ¬ (IsHttpDate text time)
+
+abbrev pub IsImfFixdate : List ℕ → (time : ℕ) → Type 0
+IsImfFixdate text time = (at : Moment) × IsReal at × (seconds at ≡ time) × (text ≡ imf_fixdate at)

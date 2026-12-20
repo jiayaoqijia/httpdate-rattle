@@ -1,0 +1,367 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Which numbers a date's characters stand for.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.httpdate.specs.Laws.Calendar use every, every_is
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, is_leap, month_lengths, weekday
+from Rattle.httpdate.specs.Steps use Finds, HasTime, IsAsctime, IsDateOf, Stands, moment_of
+from Rattle.httpdate.specs.Texts use
+    ascii, asctime, day_name, four_digits, imf_fixdate, month_name, rfc850, two_digits
+from Rattle.httpdate.types use calendar-Date as Date
+from native.Bool use eqb, leb
+from native.List use drop, get_or, length, length-append, take
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Names
+
+-- A list of three items is those three.
+three : (list : List ℕ) → eqb (length list) 3 ≡ true → (a b c : ℕ) × (list ≡ [ a, b, c ])
+three [] is = absurd (cc only is)
+three (_ ∷ []) is = absurd (cc only is)
+three (_ ∷ _ ∷ []) is = absurd (cc only is)
+three (a ∷ b ∷ c ∷ []) _ = (a, b, c, refl)
+three (_ ∷ _ ∷ _ ∷ _ ∷ rest) is = absurd (grind_qf only is)
+
+days_hold : every 7 (λ n. eqb (length (take 3 (day_name n))) 3) ≡ true
+days_hold = refl
+
+months_hold : every 12 (λ n. eqb (length (month_name (suc n))) 3) ≡ true
+months_hold = refl
+
+pub short_day : (at : Moment) → (a b c : ℕ) × (take 3 (day_name (weekday at)) ≡ [ a, b, c ])
+short_day at =
+    three (take 3 (day_name (weekday at)))
+      (every_is 7 (λ n. eqb (length (take 3 (day_name n))) 3) (weekday at) days_hold omega)
+
+pub short_month : (n : ℕ) → 1 ≤ n → n ≤ 12 → (a b c : ℕ) × (month_name n ≡ [ a, b, c ])
+short_month zero from _ = absurd omega
+short_month (suc n) _ to =
+    three (month_name (suc n)) (every_is 12 (λ n. eqb (length (month_name (suc n))) 3) n months_hold omega)
+
+-- ---- Numbers
+
+lengths_hold : (leap : Bool) → every 12 (λ n. leb (get_or (month_lengths leap) n 0) 31) ≡ true
+lengths_hold true = refl
+lengths_hold false = refl
+
+pub day_small : (at : Moment) → IsReal at → at.day < 100
+day_small at real =
+    let most : leb (get_or (month_lengths (is_leap at.year)) (at.month - 1) 0) 31 ≡ true =
+      every_is 12 (λ n. leb (get_or (month_lengths (is_leap at.year)) n 0) 31) (at.month - 1)
+        (lengths_hold (is_leap at.year)) (omega only (real.1)) in
+    let small : get_or (month_lengths (is_leap at.year)) (at.month - 1) 0 ≤ 31 = grind_qf only most in
+      omega only (small, real.2)
+
+-- ---- A date from its parts
+
+-- What each part of a text says of a moment
+pub record Says (IsWeekday IsDay IsMonth IsYear IsHour IsMinute IsSecond : ℕ → Type 0) (at : Moment) : Type 0 where
+  pub says_weekday : IsWeekday (weekday at)
+  pub says_day : IsDay at.day
+  pub says_month : IsMonth at.month
+  pub says_year : IsYear at.year
+  pub says_hour : IsHour at.hour
+  pub says_minute : IsMinute at.minute
+  pub says_second : IsSecond at.second
+
+-- The number is the only one in its range of which that holds.
+abbrev pub Means : (IsPart : ℕ → Type 0) (first end : ℕ) → ℕ → Type 0
+Means IsPart first end n =
+    (first ≤ n → n < end → IsPart n)
+    × ((other : ℕ) → first ≤ other → other < end → IsPart other → n ≡ other)
+
+mod _ {IsWeekday IsDay IsMonth IsYear IsHour IsMinute IsSecond : ℕ → Type 0} (it : Date)
+    (is_weekday : Means IsWeekday 0 7 it.weekday) (is_day : Means IsDay 0 100 it.day)
+    (is_month : Means IsMonth 1 13 it.month) (is_year : Means IsYear 1970 10000 it.year)
+    (is_hour : Means IsHour 0 100 it.hour) (is_minute : Means IsMinute 0 100 it.minute)
+    (is_second : Means IsSecond 0 100 it.second) where
+
+  abbrev Holds : Moment → Type 0
+  Holds = Says IsWeekday IsDay IsMonth IsYear IsHour IsMinute IsSecond
+
+  says : (time : ℕ) → IsDateOf it time → Holds (moment_of it)
+  says time has =
+      let at : Moment = moment_of it in
+      let real : IsReal at = has.0 in
+        record {
+          says_weekday = subst IsWeekday has.2 (is_weekday.0 omega (omega only (has.2)));
+          says_day = is_day.0 omega (day_small at real);
+          says_month = is_month.0 (real.1.0) (omega only (real.1));
+          says_year = is_year.0 (real.0.0) (omega only (real.0));
+          says_hour = is_hour.0 omega (omega only (real.3));
+          says_minute = is_minute.0 omega (omega only (real.3));
+          says_second = is_second.0 omega (omega only (real.3));
+        }
+
+  -- If some real date has these parts, then it is the one that the code has found.
+  same : (at : Moment) → IsReal at → Holds at → (moment_of it ≡ at) × (it.weekday ≡ weekday at)
+  same at real holds =
+      let y : it.year ≡ at.year = is_year.1 at.year real.0.0 (omega only (real.0)) holds.says_year in
+      let m : it.month ≡ at.month = is_month.1 at.month real.1.0 (omega only (real.1)) holds.says_month in
+      let d : it.day ≡ at.day = is_day.1 at.day omega (day_small at real) holds.says_day in
+      let h : it.hour ≡ at.hour = is_hour.1 at.hour omega (omega only (real.3)) holds.says_hour in
+      let n : it.minute ≡ at.minute = is_minute.1 at.minute omega (omega only (real.3)) holds.says_minute in
+      let s : it.second ≡ at.second = is_second.1 at.second omega (omega only (real.3)) holds.says_second in
+        (λ j. record { year = y j; month = m j; day = d j; hour = h j; minute = n j; second = s j },
+          is_weekday.1 (weekday at) omega omega holds.says_weekday)
+
+  pub found : (IsText : List ℕ → Moment → Type 0) (text : List ℕ) (result : Option ℕ) → HasTime it result
+      → ((at : Moment) → IsReal at → Holds at → IsText text at)
+      → ((at : Moment) → IsReal at → IsText text at → Holds at)
+      → Finds IsText text result
+  found IsText text (some time) has writes reads =
+      (moment_of it, has.0, has.1, writes (moment_of it) has.0 (says time has))
+  found IsText text none has writes reads =
+      λ at real is.
+        let equal : (moment_of it ≡ at) × (it.weekday ≡ weekday at) = same at real (reads at real is) in
+          has (subst IsReal (sym equal.0) real) (equal.1 ∙ ap weekday (sym equal.0))
+
+-- ---- The formats, from the text of each part
+
+abbrev pub imf_of : (w d m y h n s : List ℕ) → List ℕ
+imf_of w d m y h n s =
+    w ++ ascii ", " ++ d ++ ascii " " ++ m ++ ascii " " ++ y ++ ascii " "
+    ++ (h ++ ascii ":" ++ n ++ ascii ":" ++ s) ++ ascii " GMT"
+
+abbrev pub Text : List ℕ → (ℕ → List ℕ) → ℕ → Type 0
+Text text text_of n = text_of n ≡ text
+
+pub imf_writes : (w d m y h n s : List ℕ) (at : Moment)
+    → Says (Text w (λ n. take 3 (day_name n))) (Text d two_digits) (Text m month_name) (Text y four_digits)
+      (Text h two_digits) (Text n two_digits) (Text s two_digits) at
+    → imf_of w d m y h n s ≡ imf_fixdate at
+imf_writes w d m y h n s at holds =
+    sym (λ j. imf_of (holds.says_weekday j) (holds.says_day j) (holds.says_month j) (holds.says_year j)
+      (holds.says_hour j) (holds.says_minute j) (holds.says_second j))
+
+pub imf_reads : (w0 w1 w2 d0 d1 m0 m1 m2 y0 y1 y2 y3 h0 h1 n0 n1 s0 s1 : ℕ) (at : Moment) → IsReal at
+    → imf_of [ w0, w1, w2 ] [ d0, d1 ] [ m0, m1, m2 ] [ y0, y1, y2, y3 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ]
+      ≡ imf_fixdate at
+    → Says (Text [ w0, w1, w2 ] (λ n. take 3 (day_name n))) (Text [ d0, d1 ] two_digits)
+      (Text [ m0, m1, m2 ] month_name) (Text [ y0, y1, y2, y3 ] four_digits) (Text [ h0, h1 ] two_digits)
+      (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+imf_reads w0 w1 w2 d0 d1 m0 m1 m2 y0 y1 y2 y3 h0 h1 n0 n1 s0 s1 at real is =
+    let w : (a b c : ℕ) × (take 3 (day_name (weekday at)) ≡ [ a, b, c ]) = short_day at in
+    let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+    let same : imf_of [ w.0, w.1, w.2 ] (two_digits at.day) [ m.0, m.1, m.2 ] (four_digits at.year)
+          (two_digits at.hour) (two_digits at.minute) (two_digits at.second)
+        ≡ imf_of [ w0, w1, w2 ] [ d0, d1 ] [ m0, m1, m2 ] [ y0, y1, y2, y3 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] =
+      sym (is ∙ λ j. imf_of (w.3 j) (two_digits at.day) (m.3 j) (four_digits at.year) (two_digits at.hour)
+        (two_digits at.minute) (two_digits at.second)) in
+      record {
+        says_weekday = w.3 ∙ ap (take 3) same;
+        says_day = ap (λ it. take 2 (drop 5 it)) same;
+        says_month = m.3 ∙ ap (λ it. take 3 (drop 8 it)) same;
+        says_year = ap (λ it. take 4 (drop 12 it)) same;
+        says_hour = ap (λ it. take 2 (drop 17 it)) same;
+        says_minute = ap (λ it. take 2 (drop 20 it)) same;
+        says_second = ap (λ it. take 2 (drop 23 it)) same;
+      }
+
+abbrev pub asctime_of : (w m d h n s y : List ℕ) → List ℕ
+asctime_of w m d h n s y =
+    w ++ ascii " " ++ m ++ ascii " " ++ d ++ ascii " " ++ (h ++ ascii ":" ++ n ++ ascii ":" ++ s) ++ ascii " " ++ y
+
+-- The day's two characters. The first may be a space.
+abbrev pub IsShortDay : List ℕ → ℕ → Type 0
+IsShortDay text n = (two_digits n ≡ text) ⊎ (([ 32, 48 + n ] ≡ text) × n < 10)
+
+pub asctime_writes : (w m d h n s y : List ℕ) (at : Moment)
+    → Says (Text w (λ n. take 3 (day_name n))) (IsShortDay d) (Text m month_name) (Text y four_digits)
+      (Text h two_digits) (Text n two_digits) (Text s two_digits) at
+    → IsAsctime (asctime_of w m d h n s y) at
+asctime_writes w m d h n s y at holds = go holds.says_day
+  where
+    with_day : (day : List ℕ) → day ≡ d → asctime_of w m d h n s y ≡ asctime day at
+    with_day day is =
+        sym (λ j. asctime_of (holds.says_weekday j) (holds.says_month j) (is j) (holds.says_hour j)
+          (holds.says_minute j) (holds.says_second j) (holds.says_year j))
+    go : IsShortDay d at.day → IsAsctime (asctime_of w m d h n s y) at
+    go (inl two) = inl (with_day (two_digits at.day) two)
+    go (inr one) = inr (with_day [ 32, 48 + at.day ] one.0, one.1)
+
+pub asctime_reads : (w0 w1 w2 m0 m1 m2 d0 d1 h0 h1 n0 n1 s0 s1 y0 y1 y2 y3 : ℕ) (at : Moment) → IsReal at
+    → IsAsctime
+      (asctime_of [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] [ y0, y1, y2, y3 ]) at
+    → Says (Text [ w0, w1, w2 ] (λ n. take 3 (day_name n))) (IsShortDay [ d0, d1 ])
+      (Text [ m0, m1, m2 ] month_name) (Text [ y0, y1, y2, y3 ] four_digits) (Text [ h0, h1 ] two_digits)
+      (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+asctime_reads w0 w1 w2 m0 m1 m2 d0 d1 h0 h1 n0 n1 s0 s1 y0 y1 y2 y3 at real is = go is
+  where
+    with_day : (e0 e1 : ℕ)
+        → asctime_of [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] [ y0, y1, y2, y3 ]
+          ≡ asctime [ e0, e1 ] at
+        → ([ e0, e1 ] ≡ [ d0, d1 ] → IsShortDay [ d0, d1 ] at.day)
+        → Says (Text [ w0, w1, w2 ] (λ n. take 3 (day_name n))) (IsShortDay [ d0, d1 ])
+          (Text [ m0, m1, m2 ] month_name) (Text [ y0, y1, y2, y3 ] four_digits) (Text [ h0, h1 ] two_digits)
+          (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+    with_day e0 e1 is day =
+        let w : (a b c : ℕ) × (take 3 (day_name (weekday at)) ≡ [ a, b, c ]) = short_day at in
+        let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+        let same : asctime_of [ w.0, w.1, w.2 ] [ m.0, m.1, m.2 ] [ e0, e1 ] (two_digits at.hour)
+              (two_digits at.minute) (two_digits at.second) (four_digits at.year)
+            ≡ asctime_of [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ]
+              [ y0, y1, y2, y3 ] =
+          sym (is ∙ λ j. asctime_of (w.3 j) (m.3 j) [ e0, e1 ] (two_digits at.hour) (two_digits at.minute)
+            (two_digits at.second) (four_digits at.year)) in
+          record {
+            says_weekday = w.3 ∙ ap (take 3) same;
+            says_day = day (ap (λ it. take 2 (drop 8 it)) same);
+            says_month = m.3 ∙ ap (λ it. take 3 (drop 4 it)) same;
+            says_year = ap (λ it. take 4 (drop 20 it)) same;
+            says_hour = ap (λ it. take 2 (drop 11 it)) same;
+            says_minute = ap (λ it. take 2 (drop 14 it)) same;
+            says_second = ap (λ it. take 2 (drop 17 it)) same;
+          }
+    go : IsAsctime
+          (asctime_of [ w0, w1, w2 ] [ m0, m1, m2 ] [ d0, d1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ] [ y0, y1, y2, y3 ]) at
+        → Says (Text [ w0, w1, w2 ] (λ n. take 3 (day_name n))) (IsShortDay [ d0, d1 ])
+          (Text [ m0, m1, m2 ] month_name) (Text [ y0, y1, y2, y3 ] four_digits) (Text [ h0, h1 ] two_digits)
+          (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+    go (inl two) = with_day (48 + at.day / 10) (48 + at.day % 10) two (λ is. inl is)
+    go (inr one) = with_day 32 (48 + at.day) one.0 (λ is. inr (is, one.1))
+
+-- The code reads a space as a 0.
+pub short_day_means : (d0 d0' d1 n : ℕ) → (d0 ≡ 32) × (d0' ≡ 48) ⊎ (¬ (d0 ≡ 32)) × (d0' ≡ d0)
+    → Stands two_digits 0 100 [ d0', d1 ] n → Means (IsShortDay [ d0, d1 ]) 0 100 n
+short_day_means d0 d0' d1 n (inl space) is = (to, from)
+  where
+    to : 0 ≤ n → n < 100 → IsShortDay [ d0, d1 ] n
+    to _ small =
+        let two : two_digits n ≡ [ d0', d1 ] = is.0 omega small in
+        let first : 48 + n / 10 ≡ d0' = ap (λ it. get_or it 0 0) two in
+        let second : 48 + n % 10 ≡ d1 = ap (λ it. get_or it 1 0) two in
+        let less : n < 10 = omega only (first, space.1) in
+        let second' : 48 + n ≡ d1 = omega only (second, less) in
+          inr (λ j. [ sym space.0 j, second' j ], less)
+    from : (other : ℕ) → 0 ≤ other → other < 100 → IsShortDay [ d0, d1 ] other → n ≡ other
+    from other _ small (inl two) =
+        let first : 48 + other / 10 ≡ d0 = ap (λ it. get_or it 0 0) two in
+          absurd (omega only (first, space.0))
+    from other _ small (inr one) =
+        let second : 48 + other ≡ d1 = ap (λ it. get_or it 1 0) one.0 in
+        let first' : 48 + other / 10 ≡ d0' = omega only (one.1, space.1) in
+        let second' : 48 + other % 10 ≡ d1 = omega only (one.1, second) in
+          is.1 other omega small (λ j. [ first' j, second' j ])
+short_day_means d0 d0' d1 n (inr digit) is = (to, from)
+  where
+    same : [ d0', d1 ] ≡ [ d0, d1 ]
+    same = ap (λ it. [ it, d1 ]) digit.1
+    to : 0 ≤ n → n < 100 → IsShortDay [ d0, d1 ] n
+    to _ small = inl (is.0 omega small ∙ same)
+    from : (other : ℕ) → 0 ≤ other → other < 100 → IsShortDay [ d0, d1 ] other → n ≡ other
+    from other _ small (inl two) = is.1 other omega small (two ∙ sym same)
+    from other _ small (inr one) =
+        let first : 32 ≡ d0 = ap (λ it. get_or it 0 0) one.0 in
+          absurd (digit.0 (sym first))
+
+-- ---- RFC 850
+
+abbrev pub rfc850_of : (w d m y h n s : List ℕ) → List ℕ
+rfc850_of w d m y h n s =
+    w ++ ascii ", " ++ d ++ ascii "-" ++ m ++ ascii "-" ++ y ++ ascii " "
+    ++ (h ++ ascii ":" ++ n ++ ascii ":" ++ s) ++ ascii " GMT"
+
+-- What follows the weekday's name
+abbrev pub after_name : (d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 : ℕ) → List ℕ
+after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+    [ 44, 32, d0, d1, 45, m0, m1, m2, 45, y0, y1, 32, h0, h1, 58, n0, n1, 58, s0, s1, 32, 71, 77, 84 ]
+
+pub regroup : (w : List ℕ) (d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 : ℕ)
+    → rfc850_of w [ d0, d1 ] [ m0, m1, m2 ] [ y0, y1 ] [ h0, h1 ] [ n0, n1 ] [ s0, s1 ]
+      ≡ w ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1
+regroup [] d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 = refl
+regroup (c ∷ w) d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+    ap (λ it. c ∷ it) (regroup w d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1)
+
+-- Two texts are the same if their last 24 characters and what is before those are.
+apart : (a b r r' : List ℕ) → length r ≡ 24 → length r' ≡ 24 → a ++ r ≡ b ++ r' → (a ≡ b) × (r ≡ r')
+apart [] [] r r' _ _ is = (refl, is)
+apart (c ∷ a) (d ∷ b) r r' long long' is =
+    let rest : (a ≡ b) × (r ≡ r') = apart a b r r' long long' (ap (drop 1) is) in
+    let here : c ≡ d = ap (λ it. get_or it 0 0) is in
+      (λ j. here j ∷ rest.0 j, rest.1)
+apart [] (d ∷ b) r r' long long' is =
+    let sizes : length r ≡ length (d ∷ b ++ r') = ap length is in
+      absurd (grind_qf only (sizes, long, long', length-append (d ∷ b) r'))
+apart (c ∷ a) [] r r' long long' is =
+    let sizes : length (c ∷ a ++ r) ≡ length r' = ap length is in
+      absurd (grind_qf only (sizes, long, long', length-append (c ∷ a) r))
+
+abbrev pub IsRfc850 : List ℕ → Moment → Type 0
+IsRfc850 text at = (text ≡ rfc850 at) × at.year < 2070
+
+abbrev pub IsShortYear : List ℕ → ℕ → Type 0
+IsShortYear text year = (two_digits (year % 100) ≡ text) × year < 2070
+
+pub rfc850_writes : (w : List ℕ) (d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 : ℕ) (at : Moment)
+    → Says (Text w day_name) (Text [ d0, d1 ] two_digits) (Text [ m0, m1, m2 ] month_name) (IsShortYear [ y0, y1 ])
+      (Text [ h0, h1 ] two_digits) (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+    → IsRfc850 (w ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1) at
+rfc850_writes w d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 at holds =
+    (sym (regroup w d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1)
+        ∙ sym (λ j. rfc850_of (holds.says_weekday j) (holds.says_day j) (holds.says_month j) (holds.says_year.0 j)
+          (holds.says_hour j) (holds.says_minute j) (holds.says_second j)),
+      holds.says_year.1)
+
+pub rfc850_reads : (w : List ℕ) (d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 : ℕ) (at : Moment) → IsReal at
+    → IsRfc850 (w ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1) at
+    → Says (Text w day_name) (Text [ d0, d1 ] two_digits) (Text [ m0, m1, m2 ] month_name) (IsShortYear [ y0, y1 ])
+      (Text [ h0, h1 ] two_digits) (Text [ n0, n1 ] two_digits) (Text [ s0, s1 ] two_digits) at
+rfc850_reads w d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 at real is =
+    let m : (a b c : ℕ) × (month_name at.month ≡ [ a, b, c ]) = short_month at.month real.1.0 real.1.1 in
+    let rest : List ℕ =
+      after_name (48 + at.day / 10) (48 + at.day % 10) m.0 m.1 m.2 (48 + at.year % 100 / 10)
+        (48 + at.year % 100 % 10) (48 + at.hour / 10) (48 + at.hour % 10) (48 + at.minute / 10)
+        (48 + at.minute % 10) (48 + at.second / 10) (48 + at.second % 10) in
+    let whole : day_name (weekday at) ++ rest ≡ w ++ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1 =
+      sym (is.0
+        ∙ (λ j. rfc850_of (day_name (weekday at)) (two_digits at.day) (m.3 j) (two_digits (at.year % 100))
+          (two_digits at.hour) (two_digits at.minute) (two_digits at.second))
+        ∙ regroup (day_name (weekday at)) (48 + at.day / 10) (48 + at.day % 10) m.0 m.1 m.2 (48 + at.year % 100 / 10)
+          (48 + at.year % 100 % 10) (48 + at.hour / 10) (48 + at.hour % 10) (48 + at.minute / 10)
+          (48 + at.minute % 10) (48 + at.second / 10) (48 + at.second % 10)) in
+    let both : (day_name (weekday at) ≡ w) × (rest ≡ after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1) =
+      apart (day_name (weekday at)) w rest (after_name d0 d1 m0 m1 m2 y0 y1 h0 h1 n0 n1 s0 s1) refl refl whole in
+      record {
+        says_weekday = both.0;
+        says_day = ap (λ it. take 2 (drop 2 it)) both.1;
+        says_month = m.3 ∙ ap (λ it. take 3 (drop 5 it)) both.1;
+        says_year = (ap (λ it. take 2 (drop 9 it)) both.1, is.1);
+        says_hour = ap (λ it. take 2 (drop 12 it)) both.1;
+        says_minute = ap (λ it. take 2 (drop 15 it)) both.1;
+        says_second = ap (λ it. take 2 (drop 18 it)) both.1;
+      }
+
+pub long_day_means : (w0 w1 w2 : ℕ) (w : List ℕ) (n : ℕ) → take 3 w ≡ [ w0, w1, w2 ] → w ≡ day_name n → n < 7
+    → Stands (λ n. take 3 (day_name n)) 0 7 [ w0, w1, w2 ] n → Means (Text w day_name) 0 7 n
+long_day_means w0 w1 w2 w n front is small first =
+    (λ _ _. sym is, λ other from to says. first.1 other from to (ap (take 3) says ∙ front))
+
+pub short_year_means : (y0 y1 last year : ℕ) → last < 100
+    → (last < 70) × (year ≡ 2000 + last) ⊎ (70 ≤ last) × (year ≡ 1900 + last)
+    → Stands two_digits 0 100 [ y0, y1 ] last → Means (IsShortYear [ y0, y1 ]) 1970 10000 year
+short_year_means y0 y1 last year small way is = (to, from)
+  where
+    to : 1970 ≤ year → year < 10000 → IsShortYear [ y0, y1 ] year
+    to _ _ =
+        let same : year % 100 ≡ last = omega in
+          (ap two_digits same ∙ is.0 omega small, omega)
+    from : (other : ℕ) → 1970 ≤ other → other < 10000 → IsShortYear [ y0, y1 ] other → year ≡ other
+    from other late _ says =
+        let same : last ≡ other % 100 = is.1 (other % 100) omega omega says.0 in
+        let before : other < 2070 = says.1 in
+          omega only (same, before, late, way, small)
+
+-- Two characters that aren't digits are the end of no year.
+pub no_year : (y0 y1 last : ℕ) → 100 ≤ last → Stands two_digits 0 100 [ y0, y1 ] last → (year : ℕ)
+    → ¬ (IsShortYear [ y0, y1 ] year)
+no_year y0 y1 last large is year says =
+    let same : last ≡ year % 100 = is.1 (year % 100) omega omega says.0 in
+      omega only (same, large)

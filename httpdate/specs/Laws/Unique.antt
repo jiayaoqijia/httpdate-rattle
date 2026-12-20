@@ -1,0 +1,322 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A time has one date, and a text has one time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.httpdate.specs.Calendar use
+    IsReal, Moment, days_before, days_in_years, is_leap, month_lengths, seconds, sum, weekday
+from Rattle.httpdate.specs.Laws.Calendar use
+    day_of, every, every_is, in_year, leap_years, month_end, month_of, on, one_more, year_start
+from Rattle.httpdate.specs.Laws.Dates use
+    IsRfc850, IsShortDay, IsShortYear, Says, Text, after_name, asctime_of, asctime_reads, day_small, imf_of,
+    imf_reads, regroup, rfc850_of, rfc850_reads, short_day, short_month
+from Rattle.httpdate.specs.Laws.Reading use IsOneOf
+from Rattle.httpdate.specs.Steps use IsAsctime
+from Rattle.httpdate.specs.Texts use asctime, day_name, four_digits, imf_fixdate, month_name, two_digits
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+moment_is : (a b : Moment) → a.year ≡ b.year → a.month ≡ b.month → a.day ≡ b.day → a.hour ≡ b.hour
+    → a.minute ≡ b.minute → a.second ≡ b.second → a ≡ b
+moment_is a b y m d h n s =
+    λ j. record { year = y j; month = m j; day = d j; hour = h j; minute = n j; second = s j }
+
+-- ---- Two dates of one time
+
+later_year : (first second : ℕ) → 1970 ≤ first → first < second
+    → days_in_years (first - 1970) + 365 + cond (is_leap first) 1 0 ≤ days_in_years (second - 1970)
+later_year first second from less =
+    let same : suc (first - 1) ≡ first = omega only from in
+    let one : leap_years first ≡ leap_years (first - 1) + cond (is_leap first) 1 0 =
+      subst (λ it. leap_years it ≡ leap_years (first - 1) + cond (is_leap it) 1 0) same (one_more (first - 1)) in
+      go (days_in_years (first - 1970)) (days_in_years (second - 1970)) (leap_years first) (leap_years (first - 1))
+        (leap_years (second - 1)) (cond (is_leap first) 1 0) (year_start first from) (year_start second omega) one refl
+        refl
+  where
+    go : (days days' leaps before before' one : ℕ) → days + 477 ≡ (first - 1970) * 365 + before
+        → days' + 477 ≡ (second - 1970) * 365 + before' → leaps ≡ before + one
+        → leaps ≡ first / 4 - first / 100 + first / 400
+        → before' ≡ (second - 1) / 4 - (second - 1) / 100 + (second - 1) / 400 → days + 365 + one ≤ days'
+    go days days' leaps before before' one start start' more is is' = omega
+
+ordered : Bool → ℕ → ℕ → Bool
+ordered leap i j =
+    cond (ltb i j) (leb (sum (take (suc i) (month_lengths leap))) (sum (take j (month_lengths leap)))) true
+
+ordered_holds : (leap : Bool) → every 12 (λ i. every 12 (ordered leap i)) ≡ true
+unfolding ordered
+ordered_holds true = refl
+ordered_holds false = refl
+
+later_month : (leap : Bool) (i j : ℕ) → j < 12 → i < j
+    → sum (take (suc i) (month_lengths leap)) ≤ sum (take j (month_lengths leap))
+unfolding ordered
+later_month leap i j small less =
+    let row : every 12 (ordered leap i) ≡ true =
+      every_is 12 (λ i. every 12 (ordered leap i)) i (ordered_holds leap) omega in
+    let here : ordered leap i j ≡ true = every_is 12 (ordered leap i) j row small in
+      go (sum (take (suc i) (month_lengths leap))) (sum (take j (month_lengths leap))) here
+  where
+    go : (a b : ℕ) → cond (ltb i j) (leb a b) true ≡ true → a ≤ b
+    go a b is = grind_qf only (is, less)
+
+-- The month and the day, from the days before them in the year
+same_day : (leap : Bool) (m n d e : ℕ) → (1 ≤ m × m ≤ 12) → (1 ≤ n × n ≤ 12)
+    → (1 ≤ d × d ≤ get_or (month_lengths leap) (m - 1) 0) → (1 ≤ e × e ≤ get_or (month_lengths leap) (n - 1) 0)
+    → sum (take (m - 1) (month_lengths leap)) + (d - 1) ≡ sum (take (n - 1) (month_lengths leap)) + (e - 1)
+    → (m ≡ n) × (d ≡ e)
+same_day leap m n d e month month' day day' is =
+    let cases : (m ≡ n) ⊎ (m < n) ⊎ (n < m) = omega in
+    elim cases [
+      | inl same ↦
+        (same, cancel (sum (take (m - 1) (month_lengths leap))) (sum (take (n - 1) (month_lengths leap))) d e
+          (ap (λ it. sum (take (it - 1) (month_lengths leap))) same) is day.0 day'.0)
+      | inr (inl less) ↦
+        absurd (clash (sum (take (m - 1) (month_lengths leap))) (get_or (month_lengths leap) (m - 1) 0)
+          (sum (take (suc (m - 1)) (month_lengths leap))) (sum (take (n - 1) (month_lengths leap))) d e
+          ((month_end leap m month.0 month.1).0) (later_month leap (m - 1) (n - 1) omega omega) is day)
+      | inr (inr less) ↦
+        absurd (clash (sum (take (n - 1) (month_lengths leap))) (get_or (month_lengths leap) (n - 1) 0)
+          (sum (take (suc (n - 1)) (month_lengths leap))) (sum (take (m - 1) (month_lengths leap))) e d
+          ((month_end leap n month'.0 month'.1).0) (later_month leap (n - 1) (m - 1) omega omega) (sym is) day')
+    ]
+  where
+    cancel : (a b d e : ℕ) → a ≡ b → a + (d - 1) ≡ b + (e - 1) → 1 ≤ d → 1 ≤ e → d ≡ e
+    cancel a b d e same is from from' = omega
+    clash : (before length next later d e : ℕ) → before + length ≡ next → next ≤ later
+        → before + (d - 1) ≡ later + (e - 1) → ¬ (1 ≤ d × d ≤ length)
+    clash before length next later d e ends less is day = omega
+
+pub one_moment : (a b : Moment) → IsReal a → IsReal b → seconds a ≡ seconds b → a ≡ b
+one_moment a b real real' is =
+    let parts : (days_before a ≡ days_before b) × (a.hour ≡ b.hour) × (a.minute ≡ b.minute) × (a.second ≡ b.second) =
+      clocks (days_before a) (days_before b) a.hour b.hour a.minute b.minute a.second b.second real.3 real'.3 is in
+    let cases : (a.year ≡ b.year) ⊎ (a.year < b.year) ⊎ (b.year < a.year) = omega in
+    let year : a.year ≡ b.year =
+      elim cases [
+        | inl same ↦ same
+        | inr (inl less) ↦
+          absurd (omega only (in_year a real, later_year a.year b.year real.0.0 less, starts b, parts.0))
+        | inr (inr less) ↦
+          absurd (omega only (in_year b real', later_year b.year a.year real'.0.0 less, starts a, parts.0))
+      ] in
+    let day' : 1 ≤ b.day × b.day ≤ get_or (month_lengths (is_leap a.year)) (b.month - 1) 0 =
+      subst (λ year. 1 ≤ b.day × b.day ≤ get_or (month_lengths (is_leap year)) (b.month - 1) 0) (sym year) real'.2 in
+    let total : days_in_years (a.year - 1970) + sum (take (a.month - 1) (month_lengths (is_leap a.year))) + (a.day - 1)
+        ≡ days_in_years (a.year - 1970) + sum (take (b.month - 1) (month_lengths (is_leap a.year))) + (b.day - 1) =
+      parts.0
+      ∙ ap (λ year. days_in_years (year - 1970) + sum (take (b.month - 1) (month_lengths (is_leap year)))
+        + (b.day - 1)) (sym year) in
+    let both : (a.month ≡ b.month) × (a.day ≡ b.day) =
+      same_day (is_leap a.year) a.month b.month a.day b.day real.1 real'.1 real.2 day'
+        (cancel (days_in_years (a.year - 1970)) (sum (take (a.month - 1) (month_lengths (is_leap a.year))))
+          (a.day - 1) (sum (take (b.month - 1) (month_lengths (is_leap a.year)))) (b.day - 1) total) in
+      moment_is a b year both.0 both.1 parts.1 parts.2 parts.3
+  where
+    clocks : (d d' h h' n n' s s' : ℕ) → (h < 24 × n < 60 × s < 60) → (h' < 24 × n' < 60 × s' < 60)
+        → d * 86400 + h * 3600 + n * 60 + s ≡ d' * 86400 + h' * 3600 + n' * 60 + s'
+        → (d ≡ d') × (h ≡ h') × (n ≡ n') × (s ≡ s')
+    clocks d d' h h' n n' s s' small small' is = (omega, omega, omega, omega)
+    starts : (at : Moment) → days_in_years (at.year - 1970) ≤ days_before at
+    starts at =
+        least (days_in_years (at.year - 1970)) (sum (take (at.month - 1) (month_lengths (is_leap at.year))))
+          (at.day - 1)
+      where
+        least : (a b c : ℕ) → a ≤ a + b + c
+        least a b c = omega
+    cancel : (a b c b' c' : ℕ) → a + b + c ≡ a + b' + c' → b + c ≡ b' + c'
+    cancel a b c b' c' is = omega
+
+-- ---- Each time has a date
+
+pub every_moment : (time : ℕ) → time < 253402300800 → (at : Moment) × IsReal at × (seconds at ≡ time)
+every_moment time small =
+    let days : ℕ = time / 86400 in
+    let c : ℕ = (4 * (days + 719468) + 3) / 146097 in
+    let y : ℕ = ((4 * (days + 719468) + 3) % 146097 / 4 * 4 + 3) / 1461 in
+    let day : ℕ = ((4 * (days + 719468) + 3) % 146097 / 4 * 4 + 3) % 1461 / 4 in
+    let cases : (306 ≤ day) ⊎ (day < 306) = omega in
+    elim cases [
+      | inl late ↦
+        found (100 * c + y + 1) (month_of day - 12) (day_of day)
+          (on days c y day (100 * c + y + 1) (month_of day - 12) omega refl refl refl (inl (late, refl, refl)))
+      | inr early ↦
+        found (100 * c + y) (month_of day) (day_of day)
+          (on days c y day (100 * c + y) (month_of day) omega refl refl refl (inr (early, refl, refl)))
+    ]
+  where
+    found : (year month day : ℕ)
+        → (1970 ≤ year × year ≤ 9999) × (1 ≤ month × month ≤ 12)
+          × (day < get_or (month_lengths (is_leap year)) (month - 1) 0)
+          × (days_in_years (year - 1970) + sum (take (month - 1) (month_lengths (is_leap year))) + day ≡ time / 86400)
+        → (at : Moment) × IsReal at × (seconds at ≡ time)
+    found year month day is =
+        (record {
+            year = year;
+            month = month;
+            day = suc day;
+            hour = time % 86400 / 3600;
+            minute = time % 86400 % 3600 / 60;
+            second = time % 86400 % 60;
+          }, (is.0, is.1, (omega, is.2), (omega, omega, omega)),
+          whole (days_in_years (year - 1970)) (sum (take (month - 1) (month_lengths (is_leap year)))) is.3)
+      where
+        whole : (years before : ℕ) → years + before + day ≡ time / 86400
+            → (years + before + (suc day - 1)) * 86400 + time % 86400 / 3600 * 3600 + time % 86400 % 3600 / 60 * 60
+                + time % 86400 % 60
+              ≡ time
+        whole years before is = omega
+
+-- ---- Two readings of one text
+
+two_one : (a b : ℕ) → a < 100 → b < 100 → two_digits a ≡ two_digits b → a ≡ b
+two_one a b small small' is =
+    let high : 48 + a / 10 ≡ 48 + b / 10 = ap (λ it. get_or it 0 0) is in
+    let low : 48 + a % 10 ≡ 48 + b % 10 = ap (λ it. get_or it 1 0) is in
+      omega only (high, low)
+
+four_one : (a b : ℕ) → a < 10000 → b < 10000 → four_digits a ≡ four_digits b → a ≡ b
+four_one a b small small' is =
+    let high : a / 100 ≡ b / 100 = two_one (a / 100) (b / 100) omega omega (ap (take 2) is) in
+    let low : a % 100 ≡ b % 100 =
+      two_one (a % 100) (b % 100) omega omega (λ j. [ get_or (is j) 2 0, get_or (is j) 3 0 ]) in
+      omega only (high, low)
+
+short_day_one : (d0 d1 a b : ℕ) → a < 100 → b < 100 → IsShortDay [ d0, d1 ] a → IsShortDay [ d0, d1 ] b → a ≡ b
+short_day_one d0 d1 a b small small' (inl is) (inl is') = two_one a b small small' (is ∙ sym is')
+short_day_one d0 d1 a b small small' (inl is) (inr is') =
+    absurd (space a (ap (λ it. get_or it 0 0) is ∙ sym (ap (λ it. get_or it 0 0) is'.0)))
+  where
+    space : (a : ℕ) → ¬ (48 + a / 10 ≡ 32)
+    space a is = omega
+short_day_one d0 d1 a b small small' (inr is) (inl is') =
+    absurd (space b (ap (λ it. get_or it 0 0) is' ∙ sym (ap (λ it. get_or it 0 0) is.0)))
+  where
+    space : (a : ℕ) → ¬ (48 + a / 10 ≡ 32)
+    space a is = omega
+short_day_one d0 d1 a b small small' (inr is) (inr is') =
+    let last : 48 + a ≡ 48 + b = ap (λ it. get_or it 1 0) is.0 ∙ sym (ap (λ it. get_or it 1 0) is'.0) in
+      omega only last
+
+-- A name as a number
+packed : List ℕ → ℕ
+packed name = get_or name 0 0 + 256 * get_or name 1 0 + 65536 * get_or name 2 0
+
+names_differ : ℕ → ℕ → Bool
+names_differ i j = cond (eqb (packed (month_name (suc i))) (packed (month_name (suc j)))) (eqb i j) true
+
+names_hold : every 12 (λ i. every 12 (names_differ i)) ≡ true
+unfolding names_differ packed
+names_hold = refl
+
+month_one : (a b : ℕ) → (1 ≤ a × a ≤ 12) → (1 ≤ b × b ≤ 12) → month_name a ≡ month_name b → a ≡ b
+unfolding names_differ
+month_one zero _ from _ _ = absurd omega
+month_one (suc _) zero _ from _ = absurd omega
+month_one (suc i) (suc j) month month' is =
+    let row : every 12 (names_differ i) ≡ true = every_is 12 (λ i. every 12 (names_differ i)) i names_hold omega in
+    let here : names_differ i j ≡ true = every_is 12 (names_differ i) j row omega in
+      ap suc (go (packed (month_name (suc i))) (packed (month_name (suc j))) (ap packed is) here)
+  where
+    go : (a b : ℕ) → a ≡ b → cond (eqb a b) (eqb i j) true ≡ true → i ≡ j
+    go a b same is = grind_qf only (same, is)
+
+-- Only what differs between the formats is left to show.
+parts_agree : (a b : Moment) → IsReal a → IsReal b → a.year ≡ b.year → month_name a.month ≡ month_name b.month
+    → a.day ≡ b.day → two_digits a.hour ≡ two_digits b.hour → two_digits a.minute ≡ two_digits b.minute
+    → two_digits a.second ≡ two_digits b.second → a ≡ b
+parts_agree a b real real' year month day hour minute second =
+    moment_is a b year (month_one a.month b.month real.1 real'.1 month) day
+      (two_one a.hour b.hour (omega only (real.3)) (omega only (real'.3)) hour)
+      (two_one a.minute b.minute (omega only (real.3)) (omega only (real'.3)) minute)
+      (two_one a.second b.second (omega only (real.3)) (omega only (real'.3)) second)
+
+imf_one : (text : List ℕ) (a b : Moment) → IsReal a → IsReal b → text ≡ imf_fixdate a → text ≡ imf_fixdate b → a ≡ b
+imf_one text a b real real' is is' =
+    let w : (x y z : ℕ) × (take 3 (day_name (weekday b)) ≡ [ x, y, z ]) = short_day b in
+    let m : (x y z : ℕ) × (month_name b.month ≡ [ x, y, z ]) = short_month b.month real'.1.0 real'.1.1 in
+    let holds : Says (Text [ w.0, w.1, w.2 ] (λ n. take 3 (day_name n))) (Text (two_digits b.day) two_digits)
+        (Text [ m.0, m.1, m.2 ] month_name) (Text (four_digits b.year) four_digits)
+        (Text (two_digits b.hour) two_digits) (Text (two_digits b.minute) two_digits)
+        (Text (two_digits b.second) two_digits) a =
+      imf_reads w.0 w.1 w.2 (48 + b.day / 10) (48 + b.day % 10) m.0 m.1 m.2 (48 + b.year / 100 / 10)
+        (48 + b.year / 100 % 10) (48 + b.year % 100 / 10) (48 + b.year % 100 % 10) (48 + b.hour / 10) (48 + b.hour % 10)
+        (48 + b.minute / 10) (48 + b.minute % 10) (48 + b.second / 10) (48 + b.second % 10) a real
+        (sym (λ j. imf_of (w.3 j) (two_digits b.day) (m.3 j) (four_digits b.year) (two_digits b.hour)
+          (two_digits b.minute) (two_digits b.second)) ∙ sym is' ∙ is) in
+      parts_agree a b real real'
+        (four_one a.year b.year (omega only (real.0)) (omega only (real'.0)) holds.says_year)
+        (holds.says_month ∙ sym m.3) (two_one a.day b.day (day_small a real) (day_small b real') holds.says_day)
+        holds.says_hour holds.says_minute holds.says_second
+
+asctime_one : (text : List ℕ) (a b : Moment) → IsReal a → IsReal b → IsAsctime text a → IsAsctime text b → a ≡ b
+asctime_one text a b real real' is is' =
+    elim is' [
+      | inl two ↦ with_day (48 + b.day / 10) (48 + b.day % 10) two (inl refl)
+      | inr one ↦ with_day 32 (48 + b.day) one.0 (inr (refl, one.1))
+    ]
+  where
+    with_day : (e0 e1 : ℕ) → text ≡ asctime [ e0, e1 ] b → IsShortDay [ e0, e1 ] b.day → a ≡ b
+    with_day e0 e1 is' day =
+        let w : (x y z : ℕ) × (take 3 (day_name (weekday b)) ≡ [ x, y, z ]) = short_day b in
+        let m : (x y z : ℕ) × (month_name b.month ≡ [ x, y, z ]) = short_month b.month real'.1.0 real'.1.1 in
+        let same : text
+            ≡ asctime_of [ w.0, w.1, w.2 ] [ m.0, m.1, m.2 ] [ e0, e1 ] (two_digits b.hour) (two_digits b.minute)
+              (two_digits b.second) (four_digits b.year) =
+          is' ∙ (λ j. asctime_of (w.3 j) (m.3 j) [ e0, e1 ] (two_digits b.hour) (two_digits b.minute)
+            (two_digits b.second) (four_digits b.year)) in
+        let holds : Says (Text [ w.0, w.1, w.2 ] (λ n. take 3 (day_name n))) (IsShortDay [ e0, e1 ])
+            (Text [ m.0, m.1, m.2 ] month_name) (Text (four_digits b.year) four_digits)
+            (Text (two_digits b.hour) two_digits) (Text (two_digits b.minute) two_digits)
+            (Text (two_digits b.second) two_digits) a =
+          asctime_reads w.0 w.1 w.2 m.0 m.1 m.2 e0 e1 (48 + b.hour / 10) (48 + b.hour % 10) (48 + b.minute / 10)
+            (48 + b.minute % 10) (48 + b.second / 10) (48 + b.second % 10) (48 + b.year / 100 / 10)
+            (48 + b.year / 100 % 10) (48 + b.year % 100 / 10) (48 + b.year % 100 % 10) a real
+            (subst (λ text. IsAsctime text a) same is) in
+          parts_agree a b real real'
+            (four_one a.year b.year (omega only (real.0)) (omega only (real'.0)) holds.says_year)
+            (holds.says_month ∙ sym m.3)
+            (short_day_one e0 e1 a.day b.day (day_small a real) (day_small b real') holds.says_day day)
+            holds.says_hour holds.says_minute holds.says_second
+
+rfc850_one : (text : List ℕ) (a b : Moment) → IsReal a → IsReal b → IsRfc850 text a → IsRfc850 text b → a ≡ b
+rfc850_one text a b real real' is is' =
+    let m : (x y z : ℕ) × (month_name b.month ≡ [ x, y, z ]) = short_month b.month real'.1.0 real'.1.1 in
+    let same : text
+        ≡ day_name (weekday b)
+          ++ after_name (48 + b.day / 10) (48 + b.day % 10) m.0 m.1 m.2 (48 + b.year % 100 / 10)
+            (48 + b.year % 100 % 10) (48 + b.hour / 10) (48 + b.hour % 10) (48 + b.minute / 10) (48 + b.minute % 10)
+            (48 + b.second / 10) (48 + b.second % 10) =
+      is'.0
+      ∙ (λ j. rfc850_of (day_name (weekday b)) (two_digits b.day) (m.3 j) (two_digits (b.year % 100))
+        (two_digits b.hour) (two_digits b.minute) (two_digits b.second))
+      ∙ regroup (day_name (weekday b)) (48 + b.day / 10) (48 + b.day % 10) m.0 m.1 m.2 (48 + b.year % 100 / 10)
+        (48 + b.year % 100 % 10) (48 + b.hour / 10) (48 + b.hour % 10) (48 + b.minute / 10) (48 + b.minute % 10)
+        (48 + b.second / 10) (48 + b.second % 10) in
+    let holds : Says (Text (day_name (weekday b)) day_name) (Text (two_digits b.day) two_digits)
+        (Text [ m.0, m.1, m.2 ] month_name) (IsShortYear (two_digits (b.year % 100)))
+        (Text (two_digits b.hour) two_digits) (Text (two_digits b.minute) two_digits)
+        (Text (two_digits b.second) two_digits) a =
+      rfc850_reads (day_name (weekday b)) (48 + b.day / 10) (48 + b.day % 10) m.0 m.1 m.2 (48 + b.year % 100 / 10)
+        (48 + b.year % 100 % 10) (48 + b.hour / 10) (48 + b.hour % 10) (48 + b.minute / 10) (48 + b.minute % 10)
+        (48 + b.second / 10) (48 + b.second % 10) a real (subst (λ text. IsRfc850 text a) same is) in
+    let last : a.year % 100 ≡ b.year % 100 = two_one (a.year % 100) (b.year % 100) omega omega holds.says_year.0 in
+      parts_agree a b real real' (omega only (last, real.0, real'.0, is.1, is'.1)) (holds.says_month ∙ sym m.3)
+        (two_one a.day b.day (day_small a real) (day_small b real') holds.says_day) holds.says_hour holds.says_minute
+        holds.says_second
+
+pub one_reading : (date : List ℕ) (a b : Moment) → IsReal a → IsReal b → IsOneOf date a → IsOneOf date b → a ≡ b
+one_reading date a b real real' (inl is) (inl is') = imf_one date a b real real' is.1 is'.1
+one_reading date a b real real' (inr (inl is)) (inr (inl is')) = asctime_one date a b real real' is.1 is'.1
+one_reading date a b real real' (inr (inr is)) (inr (inr is')) = rfc850_one date a b real real' is.2 is'.2
+one_reading date a b _ _ (inl is) (inr (inl is')) = absurd (omega only (is.0, is'.0))
+one_reading date a b _ _ (inl is) (inr (inr is')) = absurd (omega only (is.0, is'.0))
+one_reading date a b _ _ (inr (inl is)) (inl is') = absurd (omega only (is.0, is'.0))
+one_reading date a b _ _ (inr (inl is)) (inr (inr is')) = absurd (omega only (is.0, is'.0))
+one_reading date a b _ _ (inr (inr is)) (inl is') = absurd (omega only (is.0, is'.0))
+one_reading date a b _ _ (inr (inr is)) (inr (inl is')) = absurd (omega only (is.0, is'.0))

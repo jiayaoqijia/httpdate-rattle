@@ -1,0 +1,153 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The dates of HTTP header fields (RFC 9110, section 5.6.7), with the interface of the Rust crate `httpdate`.
+//!
+//! `specs/Calendar.antt` says how many seconds a date is after the start of 1970, and `specs/Texts.antt` which texts
+//! stand for a date. The contracts say that each function here gives exactly that, and `specs/Laws.antt` has what
+//! follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod calendar;
+mod error;
+mod names;
+mod read;
+mod write;
+
+use std::fmt::{self, Debug, Display, Formatter};
+use std::marker::Model;
+use std::str::{self, FromStr};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub use error::Error;
+
+/// The start of the year 10000, in seconds since 1970.
+const END: u64 = 253_402_300_800;
+
+/// A date and time in whole seconds, from 1970 to the end of 9999. A contract sees its seconds since 1970.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HttpDate {
+    time: u64,
+
+    ghost is_known: { time < specs.end },
+}
+
+impl Model for HttpDate {
+    ghost Value = { ℕ };
+    ghost HttpDate = { λ time. time };
+}
+
+/// The time that the text stands for, in any of the three formats.
+///
+/// The text may have white space around it. Its weekday has to be that of its date. A year of two digits is the one
+/// from 1970 to 2069.
+#[inline]
+pub fn parse_http_date(s: &str) -> Result<SystemTime, Error>
+    ensures { specs.ReadsTime s.now result }
+{
+    match read::date(s.as_bytes()) {
+        Some(time) => Ok(after_epoch(time)),
+        None => Err(Error(())),
+    }
+}
+
+/// The time as an IMF-fixdate, such as `Sun, 06 Nov 1994 08:49:37 GMT`. It drops what is less than a second.
+///
+/// It panics if the time is before 1970 or after 9999.
+#[inline]
+pub fn fmt_http_date(d: SystemTime) -> String
+    ensures { specs.IsImfFixdate result (specs.unix d) }
+    ensures returns_only_if { ¬ (specs.IsOutside d) }
+    total_if { ¬ (specs.IsOutside d) }
+    panics_only_if { specs.IsOutside d }
+{
+    let text = write::imf_fixdate(HttpDate::from(d).time);
+    String::from(as_str(&text))
+}
+
+#[inline(always)]
+fn after_epoch(time: u64) -> SystemTime
+    requires { time < specs.end }
+    ensures { specs.time.system result ≡ specs.epoch + time * 10 ^ 9 }
+{
+    UNIX_EPOCH + Duration::from_secs(time)
+}
+
+#[inline(always)]
+fn as_str(text: &[u8; 29]) -> &str
+    requires { specs.IsUtf8 text.now }
+    ensures { result.now ≡ text.now }
+{
+    match str::from_utf8(text) {
+        Ok(text) => text,
+        Err(_) => unreachable!(),
+    }
+}
+
+/// It panics if the time is before 1970 or after 9999.
+impl From<SystemTime> for HttpDate {
+    ghost from_gives = { λ time date. (date ≡ specs.unix time) × ¬ (specs.IsOutside time) };
+
+    #[inline]
+    fn from(time: SystemTime) -> HttpDate
+        total_if { ¬ (specs.IsOutside time) }
+        panics_only_if { specs.IsOutside time }
+    {
+        let time = time.duration_since(UNIX_EPOCH).expect("all times should be after the epoch").as_secs();
+        if time >= END {
+            panic!("date must be before year 9999");
+        }
+        HttpDate { time }
+    }
+}
+
+impl From<HttpDate> for SystemTime {
+    ghost from_gives = { λ date time. specs.time.system time ≡ specs.epoch + date * 10 ^ 9 };
+
+    #[inline]
+    fn from(date: HttpDate) -> SystemTime {
+        after_epoch(date.time)
+    }
+}
+
+impl FromStr for HttpDate {
+    type Err = Error;
+
+    ghost from_str_gives = { specs.Reads };
+
+    #[inline]
+    fn from_str(s: &str) -> Result<HttpDate, Error> {
+        match read::date(s.as_bytes()) {
+            Some(time) => Ok(HttpDate { time }),
+            None => Err(Error(())),
+        }
+    }
+}
+
+/// An IMF-fixdate. It takes no notice of a width.
+impl Display for HttpDate {
+    ghost shows = { λ date. Some λ text. specs.IsImfFixdate text date };
+
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(as_str(&write::imf_fixdate(self.time)))
+    }
+}
+
+/// The fields that the Rust crate's type has.
+impl Debug for HttpDate {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let date = calendar::date(self.time);
+        f.debug_struct("HttpDate")
+            .field("sec", &date.second)
+            .field("min", &date.minute)
+            .field("hour", &date.hour)
+            .field("day", &date.day)
+            .field("mon", &date.month)
+            .field("year", &date.year)
+            .field("wday", &(date.weekday + 1))
+            .finish()
+    }
+}

@@ -1,0 +1,99 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The white space around a date.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from Rattle.httpdate.specs.Steps use is_space, put_back, trimmed, without_back, without_front
+from Rattle.httpdate.specs.Texts use AreSpaces
+from std.Bool use Bool, cond, false, true
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+space_is : (c : ℕ) → is_space c ≡ true → (9 ≤ c × c ≤ 13) ⊎ (c ≡ 32)
+space_is c is = grind_qf
+
+is_space_of : (c : ℕ) → (9 ≤ c × c ≤ 13) ⊎ (c ≡ 32) → is_space c ≡ true
+is_space_of c is = grind_qf
+
+-- ---- What the loops do
+
+pub front_space : (c : ℕ) (rest : List ℕ) → is_space c ≡ true → without_front (c ∷ rest) ≡ without_front rest
+front_space c rest is = ap (λ b. cond b (without_front rest) (c ∷ rest)) is
+
+pub front_done : (c : ℕ) (rest : List ℕ) → is_space c ≡ false → without_front (c ∷ rest) ≡ c ∷ rest
+front_done c rest is = ap (λ b. cond b (without_front rest) (c ∷ rest)) is
+
+pub back_space : (text : List ℕ) (c : ℕ) → is_space c ≡ true → without_back (text ++ [ c ]) ≡ without_back text
+back_space [] c is = ap (λ b. cond b [] [ c ]) is
+back_space (d ∷ text) c is = ap (put_back d) (back_space text c is)
+
+pub back_done : (text : List ℕ) (c : ℕ) → is_space c ≡ false → without_back (text ++ [ c ]) ≡ text ++ [ c ]
+back_done [] c is = ap (λ b. cond b [] [ c ]) is
+back_done (d ∷ []) c is = ap (put_back d) (back_done [] c is)
+back_done (d ∷ e ∷ text) c is = ap (put_back d) (back_done (e ∷ text) c is)
+
+-- ---- What is around the date
+
+front : (text : List ℕ) → (before : List ℕ) × AreSpaces before × (text ≡ before ++ without_front text)
+front [] = ([], tt, refl)
+front (c ∷ text) = go (front text) (is_space c) refl
+  where
+    go : (before : List ℕ) × AreSpaces before × (text ≡ before ++ without_front text) → (b : Bool) → is_space c ≡ b
+        → (before : List ℕ) × AreSpaces before × (c ∷ text ≡ before ++ without_front (c ∷ text))
+    go rest true is =
+        (c ∷ rest.0, (space_is c is, rest.1),
+          ap (λ it. c ∷ it) rest.2 ∙ ap (λ it. c ∷ rest.0 ++ it) (sym (front_space c text is)))
+    go rest false is = ([], tt, sym (front_done c text is))
+
+back : (text : List ℕ) → (after : List ℕ) × AreSpaces after × (text ≡ without_back text ++ after)
+back [] = ([], tt, refl)
+back (c ∷ text) =
+    let rest : (after : List ℕ) × AreSpaces after × (text ≡ without_back text ++ after) = back text in
+      go (without_back text) rest.0 rest.1 rest.2 (is_space c) refl
+  where
+    go : (kept after : List ℕ) → AreSpaces after → text ≡ kept ++ after → (b : Bool) → is_space c ≡ b
+        → (after : List ℕ) × AreSpaces after × (c ∷ text ≡ put_back c kept ++ after)
+    go (d ∷ kept) after spaces is _ _ = (after, spaces, ap (λ it. c ∷ it) is)
+    go [] after spaces is true space =
+        (c ∷ after, (space_is c space, spaces),
+          ap (λ it. c ∷ it) is ∙ ap (λ b. cond b [] [ c ] ++ c ∷ after) (sym space))
+    go [] after spaces is false dark =
+        (after, spaces, ap (λ it. c ∷ it) is ∙ ap (λ b. cond b [] [ c ] ++ after) (sym dark))
+
+pub around : (text : List ℕ)
+    → (before after : List ℕ) × AreSpaces before × AreSpaces after × (text ≡ before ++ trimmed text ++ after)
+around text =
+    let first : (before : List ℕ) × AreSpaces before × (text ≡ before ++ without_front text) = front text in
+    let last : (after : List ℕ) × AreSpaces after × (without_front text ≡ trimmed text ++ after) =
+      back (without_front text) in
+      (first.0, last.0, first.1, last.1,
+        first.2 ∙ ap (λ it. first.0 ++ it) last.2 ∙ sym (append_assoc first.0 (trimmed text) last.0))
+
+-- ---- A date that starts and ends with something else is what is left
+
+no_front : (before text : List ℕ) → AreSpaces before → without_front (before ++ text) ≡ without_front text
+no_front [] text _ = refl
+no_front (c ∷ before) text spaces =
+    front_space c (before ++ text) (is_space_of c spaces.0) ∙ no_front before text spaces.1
+
+all_gone : (after : List ℕ) → AreSpaces after → without_back after ≡ []
+all_gone [] _ = refl
+all_gone (c ∷ after) spaces =
+    ap (put_back c) (all_gone after spaces.1) ∙ ap (λ b. cond b [] [ c ]) (is_space_of c spaces.0)
+
+no_back : (text after : List ℕ) → AreSpaces after → without_back (text ++ after) ≡ without_back text
+no_back [] after spaces = all_gone after spaces
+no_back (c ∷ text) after spaces = ap (put_back c) (no_back text after spaces)
+
+pub left : (before date after : List ℕ) (first last : ℕ) (rest most : List ℕ)
+    → AreSpaces before → AreSpaces after
+    → date ≡ first ∷ rest → is_space first ≡ false → date ≡ most ++ [ last ] → is_space last ≡ false
+    → trimmed (before ++ date ++ after) ≡ date
+left before date after first last rest most spaces spaces' starts dark ends dark' =
+    ap trimmed (append_assoc before date after)
+    ∙ ap without_back
+      (no_front before (date ++ after) spaces ∙ ap (λ it. without_front (it ++ after)) starts
+        ∙ front_done first (rest ++ after) dark ∙ ap (λ it. it ++ after) (sym starts))
+    ∙ no_back date after spaces' ∙ ap without_back ends ∙ back_done most last dark' ∙ sym ends

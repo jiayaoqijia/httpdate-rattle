@@ -1,0 +1,58 @@
+-- Copyright 2026 The httpdate-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known dates, computed with the definitions here. `refl` proves that both sides compute to the same.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.httpdate.specs.Calendar use IsReal, Moment, is_leap, month_lengths, seconds, sum, weekday
+from Rattle.httpdate.specs.Texts use ascii, asctime, imf_fixdate, rfc850
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev date : (year month day hour minute second : ℕ) → Moment
+date y mo d h mi s = record { year = y; month = mo; day = d; hour = h; minute = mi; second = s }
+
+-- ---- The example of RFC 9110, section 5.6.7, in its three formats
+
+abbrev example : Moment
+example = date 1994 11 6 8 49 37
+
+fixdate : imf_fixdate example ≡ ascii "Sun, 06 Nov 1994 08:49:37 GMT"
+fixdate = refl
+
+obsolete : rfc850 example ≡ ascii "Sunday, 06-Nov-94 08:49:37 GMT"
+obsolete = refl
+
+from_c : asctime [ 32, 48 + example.day ] example ≡ ascii "Sun Nov  6 08:49:37 1994"
+from_c = refl
+
+its_seconds : seconds example ≡ 784111777
+its_seconds = refl
+
+-- ---- The calendar
+
+start : (seconds (date 1970 1 1 0 0 0) ≡ 0) × (weekday (date 1970 1 1 0 0 0) ≡ 3)
+start = (refl, refl)
+
+-- 2000 and 2024 are leap years, and 1900, 2023 and 2100 aren't.
+leap_years : (is_leap 2000 ≡ true) × (is_leap 2024 ≡ true) × (is_leap 1900 ≡ false) × (is_leap 2023 ≡ false)
+    × (is_leap 2100 ≡ false)
+leap_years = (refl, refl, refl, refl, refl)
+
+year_lengths : (sum (month_lengths true) ≡ 366) × (sum (month_lengths false) ≡ 365)
+year_lengths = (refl, refl)
+
+-- The last second of February 2000, and the next one
+leap_day : (seconds (date 2000 2 29 23 59 59) ≡ 951868799) × (seconds (date 2000 3 1 0 0 0) ≡ 951868800)
+leap_day = (refl, refl)
+
+-- Where 32 bits with a sign end
+year_2038 : seconds (date 2038 1 19 3 14 7) ≡ 2147483647
+year_2038 = refl
+
+year_2100 : (seconds (date 2100 2 28 0 0 0) ≡ 4107456000) × (seconds (date 2100 3 1 0 0 0) ≡ 4107542400)
+year_2100 = (refl, refl)
+
+no_leap_day : ¬ (IsReal (date 2100 2 29 0 0 0))
+no_leap_day real = omega only (real.2)

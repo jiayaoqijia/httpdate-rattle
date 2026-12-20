@@ -1,0 +1,35 @@
+// Copyright 2026 The httpdate-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Writing an IMF-fixdate.
+
+use crate::{calendar, names};
+
+/// `Sun, 06 Nov 1994 08:49:37 GMT`
+#[inline(always)]
+pub(crate) fn imf_fixdate(time: u64) -> [u8; 29]
+    requires { time < specs.end }
+    ensures { specs.IsImfFixdate result time }
+{
+    let date = calendar::date(time);
+    let [w0, w1, w2] = names::short_weekday(date.weekday);
+    let [m0, m1, m2] = names::short_month(date.month);
+    let [d0, d1] = two_digits(date.day);
+    let [y0, y1] = two_digits(date.year / 100);
+    let [y2, y3] = two_digits(date.year % 100);
+    let [h0, h1] = two_digits(date.hour);
+    let [n0, n1] = two_digits(date.minute);
+    let [s0, s1] = two_digits(date.second);
+    [
+        w0, w1, w2, b',', b' ', d0, d1, b' ', m0, m1, m2, b' ', y0, y1, y2, y3, b' ', h0, h1, b':', n0, n1, b':', s0,
+        s1, b' ', b'G', b'M', b'T',
+    ]
+}
+
+#[inline(always)]
+fn two_digits(n: u32) -> [u8; 2]
+    requires { n < 100 }
+    ensures { result ≡ specs.two_digits n }
+{
+    [b'0' + (n / 10) as u8, b'0' + (n % 10) as u8]
+}

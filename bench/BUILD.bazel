@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bench",
+    deps = [
+        "@rattle//library/std",
+        "//httpdate:httpdate",
+    ],
+    o3 = True,
+)
